@@ -3,7 +3,7 @@ import {
   LanguageRounded,
   MultipleStopRounded,
 } from '@mui/icons-material'
-import { Box, Paper, Stack, Typography } from '@mui/material'
+import { Box, Button, Stack, Typography } from '@mui/material'
 import { useLockFn } from 'ahooks'
 import { type ReactNode, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -110,51 +110,30 @@ export const ClashModeCard = () => {
   })
 
   const buttonStyles = (mode: ClashMode) => ({
-    cursor: 'pointer',
-    px: 2,
-    py: 1.2,
+    px: 1.5,
+    py: 1.5,
     display: 'flex',
+    flexDirection: 'column',
+    flex: 1,
+    minWidth: 0,
+    minHeight: 80,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 1,
-    bgcolor: mode === currentMode ? 'primary.main' : 'background.paper',
-    color: mode === currentMode ? 'primary.contrastText' : 'text.primary',
-    borderRadius: 1.5,
-    transition: 'all 0.2s ease-in-out',
-    position: 'relative',
-    overflow: 'visible',
+    gap: 0.75,
+    bgcolor: mode === currentMode ? 'primary.main' : 'action.hover',
+    color: mode === currentMode ? 'primary.contrastText' : 'text.secondary',
+    borderRadius: '24px',
+    transition: 'background-color 0.2s ease, color 0.2s ease',
     '&:hover': {
-      transform: 'translateY(-1px)',
-      boxShadow: 1,
+      bgcolor: mode === currentMode ? 'primary.main' : 'action.selected',
     },
-    '&:active': {
-      transform: 'translateY(1px)',
-    },
-    '&::after':
-      mode === currentMode
-        ? {
-            content: '""',
-            position: 'absolute',
-            bottom: -16,
-            left: '50%',
-            width: 2,
-            height: 16,
-            bgcolor: 'primary.main',
-            transform: 'translateX(-50%)',
-          }
-        : {},
   })
 
   const descriptionStyles = {
-    width: '95%',
+    width: '100%',
     textAlign: 'center',
     color: 'text.secondary',
-    p: 0.8,
-    borderRadius: 1,
-    borderColor: 'primary.main',
-    borderWidth: 1,
-    borderStyle: 'solid',
-    backgroundColor: 'background.paper',
+    py: 0.5,
     wordBreak: 'break-word',
     hyphens: 'auto',
   }
@@ -162,6 +141,8 @@ export const ClashModeCard = () => {
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', width: '100%' }}>
       <Stack
+        role="group"
+        aria-label={t('home.page.cards.proxyMode')}
         direction="row"
         spacing={1}
         sx={{
@@ -173,15 +154,16 @@ export const ClashModeCard = () => {
         }}
       >
         {CLASH_MODES.map((mode) => (
-          <Paper
+          <Button
             key={mode}
-            elevation={mode === currentMode ? 2 : 0}
+            aria-pressed={mode === currentMode}
             onClick={() => onChangeMode(mode)}
             sx={buttonStyles(mode)}
           >
             {MODE_ICONS[mode]}
             <Typography
               variant="body2"
+              component="span"
               sx={{
                 textTransform: 'capitalize',
                 fontWeight: mode === currentMode ? 600 : 400,
@@ -189,7 +171,7 @@ export const ClashModeCard = () => {
             >
               {t(MODE_META[mode].label)}
             </Typography>
-          </Paper>
+          </Button>
         ))}
       </Stack>
 

@@ -66,6 +66,8 @@ export const commands = {
   getRuntimeConfig: () =>
     __TAURI_INVOKE<YamlMapping | null>('get_runtime_config'),
   getProxyView: () => __TAURI_INVOKE<ProxyViewV1_Serialize>('get_proxy_view'),
+  getAppTraffic: (days: number) =>
+    __TAURI_INVOKE<AppTrafficReport_Serialize>('get_app_traffic', { days }),
   getRuntimeYaml: () => __TAURI_INVOKE<string>('get_runtime_yaml'),
   getRuntimeLogs: () => __TAURI_INVOKE<RuntimeLogs>('get_runtime_logs'),
   getRuntimeProxyChainConfig: (proxyChainExitNode: string) =>
@@ -187,6 +189,86 @@ export const commands = {
 }
 
 /* Types */
+export type AppTrafficDay = {
+  date: string
+  upload: number
+  download: number
+  proxyUpload: number
+  proxyDownload: number
+  directUpload: number
+  directDownload: number
+}
+
+export type AppTrafficReport =
+  | AppTrafficReport_Serialize
+  | AppTrafficReport_Deserialize
+
+export type AppTrafficReport_Deserialize = {
+  firstAt?: number | null
+  lastSampleAt?: number | null
+  retentionDays: number
+  days: number
+  collecting: boolean
+  processMode: string
+  storageError?: string | null
+  rows: AppTrafficRow_Deserialize[]
+  daily: AppTrafficDay[]
+  sampledUpload: number
+  sampledDownload: number
+  observedUpload: number
+  observedDownload: number
+  unattributedUpload: number
+  unattributedDownload: number
+}
+
+export type AppTrafficReport_Serialize = {
+  firstAt: number | null
+  lastSampleAt: number | null
+  retentionDays: number
+  days: number
+  collecting: boolean
+  processMode: string
+  storageError: string | null
+  rows: AppTrafficRow_Serialize[]
+  daily: AppTrafficDay[]
+  sampledUpload: number
+  sampledDownload: number
+  observedUpload: number
+  observedDownload: number
+  unattributedUpload: number
+  unattributedDownload: number
+}
+
+export type AppTrafficRoute = 'proxy' | 'direct' | 'rejected' | 'unknown'
+
+export type AppTrafficRow = AppTrafficRow_Serialize | AppTrafficRow_Deserialize
+
+export type AppTrafficRow_Deserialize = {
+  appId: string
+  name: string
+  path?: string | null
+  route: AppTrafficRoute
+  upload: number
+  download: number
+  activeConnections: number
+  uploadRate: number
+  downloadRate: number
+  lastSeenAt: number
+}
+
+export type AppTrafficRow_Serialize = {
+  appId: string
+  name: string
+  path: string | null
+  route: AppTrafficRoute
+  upload: number
+  download: number
+  activeConnections: number
+  uploadRate: number
+  downloadRate: number
+  lastSeenAt: number
+}
+
 export type AutoProxy = {
   enable: boolean
   url: string

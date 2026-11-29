@@ -27,8 +27,6 @@ export const EnhancedCard = forwardRef<HTMLElement, EnhancedCardProps>(
     ref,
   ) => {
     const theme = useTheme()
-    const isDark = theme.palette.mode === 'dark'
-
     // 统一的标题截断样式
     const titleTruncateStyle = {
       minWidth: 0,
@@ -45,20 +43,20 @@ export const EnhancedCard = forwardRef<HTMLElement, EnhancedCardProps>(
           height: '100%',
           display: 'flex',
           flexDirection: 'column',
-          borderRadius: 2,
-          backgroundColor: isDark ? '#282a36' : '#ffffff',
+          minWidth: 0,
+          borderRadius: '28px',
+          backgroundColor: 'background.paper',
         }}
         ref={ref}
       >
         <Box
           sx={{
-            px: 2,
-            py: 1,
+            px: 2.5,
+            pt: 2.5,
+            pb: 1,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            borderBottom: 1,
-            borderColor: 'divider',
           }}
         >
           <Box
@@ -75,9 +73,9 @@ export const EnhancedCard = forwardRef<HTMLElement, EnhancedCardProps>(
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                borderRadius: 1.5,
-                width: 38,
-                height: 38,
+                borderRadius: '14px',
+                width: 36,
+                height: 36,
                 mr: 1.5,
                 flexShrink: 0,
                 backgroundColor: alpha(theme.palette[iconColor].main, 0.12),
@@ -93,7 +91,7 @@ export const EnhancedCard = forwardRef<HTMLElement, EnhancedCardProps>(
                   sx={{
                     ...titleTruncateStyle,
                     fontWeight: 'medium',
-                    fontSize: 18,
+                    fontSize: 17,
                   }}
                   title={title}
                 >
@@ -111,7 +109,8 @@ export const EnhancedCard = forwardRef<HTMLElement, EnhancedCardProps>(
             flex: 1,
             display: 'flex',
             flexDirection: 'column',
-            p: noContentPadding ? 0 : 2,
+            minWidth: 0,
+            p: noContentPadding ? 0 : 2.5,
             ...(minHeight && { minHeight }),
           }}
         >

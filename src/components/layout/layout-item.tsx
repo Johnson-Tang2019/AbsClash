@@ -33,34 +33,38 @@ export const LayoutItem = (props: Props) => {
     <ListItem
       ref={sortable?.ref}
       style={sortable?.style}
-      sx={{ py: 0.5, maxWidth: 250, mx: 'auto', padding: '4px 0px' }}
+      sx={{ maxWidth: 250, mx: 'auto', padding: '3px 0px' }}
     >
       <ListItemButton
         ref={sortable?.handleRef}
         selected={!!match}
         sx={[
           {
-            borderRadius: 2,
-            marginLeft: 1.25,
-            paddingLeft: 1,
-            paddingRight: 1,
-            marginRight: 1.25,
+            borderRadius: '18px',
+            minHeight: 48,
+            marginLeft: 1.5,
+            paddingLeft: 1.5,
+            paddingRight: 1.5,
+            marginRight: 1.5,
             cursor: 'pointer',
             '& .MuiListItemText-primary': {
-              color: 'text.primary',
-              fontWeight: '700',
+              color: 'text.secondary',
+              fontWeight: 500,
             },
           },
-          ({ palette: { mode, primary } }) => {
+          ({ palette: { mode, primary, text } }) => {
             const bgcolor =
               mode === 'light'
-                ? alpha(primary.main, 0.15)
-                : alpha(primary.main, 0.35)
-            const color = mode === 'light' ? '#1f1f1f' : '#ffffff'
+                ? alpha(primary.main, 0.12)
+                : alpha(primary.main, 0.16)
+            const color = primary.main
             return {
+              color: text.secondary,
+              '&:hover': { bgcolor: alpha(primary.main, 0.06) },
               '&.Mui-selected': { bgcolor },
               '&.Mui-selected:hover': { bgcolor },
               '&.Mui-selected .MuiListItemText-primary': { color },
+              '&.Mui-selected .MuiListItemIcon-root': { color },
             }
           },
         ]}
@@ -71,8 +75,8 @@ export const LayoutItem = (props: Props) => {
         {(effectiveMenuIcon === 'monochrome' || !effectiveMenuIcon) && (
           <ListItemIcon
             sx={{
-              color: 'text.primary',
-              marginLeft: '6px',
+              color: 'inherit',
+              minWidth: 36,
               cursor: 'inherit',
             }}
           >
@@ -80,12 +84,14 @@ export const LayoutItem = (props: Props) => {
           </ListItemIcon>
         )}
         {effectiveMenuIcon === 'colorful' && (
-          <ListItemIcon sx={{ cursor: 'inherit' }}>{icon[1]}</ListItemIcon>
+          <ListItemIcon sx={{ cursor: 'inherit', minWidth: 36 }}>
+            {icon[1]}
+          </ListItemIcon>
         )}
         <ListItemText
           sx={{
-            textAlign: 'center',
-            marginLeft: effectiveMenuIcon === 'disable' ? '' : '-35px',
+            textAlign: effectiveMenuIcon === 'disable' ? 'center' : 'left',
+            marginLeft: 0,
           }}
           primary={children}
         />

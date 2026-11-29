@@ -26,11 +26,13 @@ import { Suspense, lazy, useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { BasePage } from '@/components/base'
+import { AppTrafficCard } from '@/components/home/app-traffic-card'
 import { ClashModeCard } from '@/components/home/clash-mode-card'
 import { CurrentProxyCard } from '@/components/home/current-proxy-card'
 import { EnhancedCard } from '@/components/home/enhanced-card'
 import { EnhancedTrafficStats } from '@/components/home/enhanced-traffic-stats'
 import { HomeProfileCard } from '@/components/home/home-profile-card'
+import { OutboundStatusCard } from '@/components/home/outbound-status-card'
 import { ProxyTunCard } from '@/components/home/proxy-tun-card'
 import { useProfiles } from '@/hooks/use-profiles'
 import { useVerge } from '@/hooks/use-verge'
@@ -43,10 +45,6 @@ const preloadTestCard = () =>
   import('@/components/home/test-card').then((module) => ({
     default: module.TestCard,
   }))
-const preloadIpInfoCard = () =>
-  import('@/components/home/ip-info-card').then((module) => ({
-    default: module.IpInfoCard,
-  }))
 const preloadClashInfoCard = () =>
   import('@/components/home/clash-info-card').then((module) => ({
     default: module.ClashInfoCard,
@@ -57,7 +55,6 @@ const preloadSystemInfoCard = () =>
   }))
 
 const LazyTestCard = lazy(preloadTestCard)
-const LazyIpInfoCard = lazy(preloadIpInfoCard)
 const LazyClashInfoCard = lazy(preloadClashInfoCard)
 const LazySystemInfoCard = lazy(preloadSystemInfoCard)
 
@@ -66,7 +63,6 @@ const LazySystemInfoCard = lazy(preloadSystemInfoCard)
 export const preloadHomePageCards = () =>
   Promise.all([
     preloadTestCard().catch(() => {}),
-    preloadIpInfoCard().catch(() => {}),
     preloadClashInfoCard().catch(() => {}),
     preloadSystemInfoCard().catch(() => {}),
   ])
@@ -259,7 +255,7 @@ const HomePage = () => {
       if (!homeCards[cardKey]) return null
 
       return (
-        <Grid size={size} key={cardKey}>
+        <Grid size={size === 12 ? { xs: 6, md: 12 } : 6} key={cardKey}>
           {component}
         </Grid>
       )
@@ -269,13 +265,14 @@ const HomePage = () => {
 
   const criticalCards = useMemo(
     () => [
+      renderCard('ip', <OutboundStatusCard />, 12),
+      renderCard('network', <NetworkSettingsCard />),
+      renderCard('mode', <ClashModeEnhancedCard />),
       renderCard(
         'profile',
         <HomeProfileCard current={current} onProfileUpdated={mutateProfiles} />,
       ),
       renderCard('proxy', <CurrentProxyCard />),
-      renderCard('network', <NetworkSettingsCard />),
-      renderCard('mode', <ClashModeEnhancedCard />),
     ],
     [current, mutateProfiles, renderCard],
   )
@@ -284,25 +281,22 @@ const HomePage = () => {
     () => [
       renderCard(
         'traffic',
-        <EnhancedCard
-          title={t('home.page.cards.trafficStats')}
-          icon={<SpeedOutlined />}
-          iconColor="secondary"
-        >
-          <EnhancedTrafficStats />
-        </EnhancedCard>,
+        <Box sx={{ display: 'grid', gap: 2.5, minWidth: 0 }}>
+          <EnhancedCard
+            title={t('home.page.cards.trafficStats')}
+            icon={<SpeedOutlined />}
+            iconColor="secondary"
+          >
+            <EnhancedTrafficStats />
+          </EnhancedCard>
+          <AppTrafficCard />
+        </Box>,
         12,
       ),
       renderCard(
         'test',
         <Suspense fallback={<Skeleton variant="rectangular" height={200} />}>
           <LazyTestCard />
-        </Suspense>,
-      ),
-      renderCard(
-        'ip',
-        <Suspense fallback={<Skeleton variant="rectangular" height={200} />}>
-          <LazyIpInfoCard />
         </Suspense>,
       ),
       renderCard(
@@ -323,7 +317,7 @@ const HomePage = () => {
   return (
     <BasePage
       title={t('home.page.title')}
-      contentStyle={{ padding: 2 }}
+      contentStyle={{ padding: '8px 12px 24px', boxSizing: 'border-box' }}
       header={
         <Box sx={{ display: 'flex', alignItems: 'center' }}>
           <Tooltip title={t('home.page.tooltips.lightweightMode')} arrow>
@@ -353,7 +347,7 @@ const HomePage = () => {
         </Box>
       }
     >
-      <Grid container spacing={1.5} columns={{ xs: 6, sm: 6, md: 12 }}>
+      <Grid container spacing={2.5} columns={{ xs: 6, sm: 6, md: 12 }}>
         {criticalCards}
 
         {nonCriticalCards}

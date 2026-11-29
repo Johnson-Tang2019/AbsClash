@@ -171,7 +171,7 @@ export const useCustomTheme = () => {
             secondary: setting.secondary_text || dt.secondary_text,
           },
           background: {
-            paper: dt.background_color,
+            paper: dt.surface_color,
             default: dt.background_color,
           },
         },
@@ -198,7 +198,7 @@ export const useCustomTheme = () => {
           success: { main: dt.success_color },
           text: { primary: dt.primary_text, secondary: dt.secondary_text },
           background: {
-            paper: dt.background_color,
+            paper: dt.surface_color,
             default: dt.background_color,
           },
         },
@@ -206,10 +206,33 @@ export const useCustomTheme = () => {
       })
     }
 
+    muiTheme = createTheme(muiTheme, {
+      components: {
+        MuiButton: {
+          styleOverrides: {
+            root: {
+              borderRadius: 14,
+              textTransform: 'none',
+              fontWeight: 600,
+            },
+          },
+        },
+        MuiOutlinedInput: {
+          styleOverrides: { root: { borderRadius: 14 } },
+        },
+        MuiDialog: {
+          styleOverrides: { paper: { borderRadius: 24 } },
+        },
+        MuiMenu: {
+          styleOverrides: { paper: { borderRadius: 18 } },
+        },
+      },
+    })
+
     const rootEle = document.documentElement
     if (rootEle) {
-      const backgroundColor = mode === 'light' ? '#ECECEC' : dt.background_color
-      const selectColor = mode === 'light' ? '#f5f5f5' : '#3E3E3E'
+      const backgroundColor = muiTheme.palette.background.default
+      const selectColor = muiTheme.palette.primary.contrastText
       const scrollColor = mode === 'light' ? '#90939980' : '#555555'
       const dividerColor =
         mode === 'light' ? 'rgba(0, 0, 0, 0.06)' : 'rgba(255, 255, 255, 0.06)'
@@ -228,7 +251,7 @@ export const useCustomTheme = () => {
       )
       rootEle.style.setProperty(
         '--scrollbar-bg',
-        mode === 'light' ? '#f1f1f1' : '#2E303D',
+        muiTheme.palette.background.default,
       )
       rootEle.style.setProperty(
         '--scrollbar-thumb',
@@ -281,7 +304,7 @@ export const useCustomTheme = () => {
 
         /* 背景图处理 */
         body {
-          font-family: ${dt.font_family};
+          font-family: ${muiTheme.typography.fontFamily};
           background-color: var(--background-color);
           ${
             hasUserBackground
@@ -304,17 +327,16 @@ export const useCustomTheme = () => {
 
         /* 确保模态框和对话框也使用暗色主题 */
         .MuiDialog-paper {
-          background-color: ${mode === 'light' ? '#ffffff' : '#2E303D'} !important;
+          background-color: ${muiTheme.palette.background.paper};
         }
 
-        /* 移除可能的白色点或线条 */
-        * {
-          outline: none !important;
-          box-shadow: none !important;
+        .MuiButtonBase-root.Mui-focusVisible {
+          outline: 2px solid ${muiTheme.palette.primary.main};
+          outline-offset: 2px;
         }
       `
 
-      styleElement.innerHTML = effectiveInjectedCss + globalStyles
+      styleElement.innerHTML = globalStyles + effectiveInjectedCss
     }
 
     return muiTheme

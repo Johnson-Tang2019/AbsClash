@@ -178,6 +178,9 @@ pub async fn quit() {
 }
 
 pub async fn clean_async() -> CleanupResult {
+    if let Err(error) = crate::core::app_traffic::flush().await {
+        logging!(warn, Type::System, "Application traffic history flush failed: {error:#}");
+    }
     let stop_error = Mutex::new(None);
     let mut result = run_interactive_cleanup_transition(
         || async {

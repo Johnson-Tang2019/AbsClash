@@ -12,10 +12,10 @@
     overflow: hidden;
 
     &__left {
-      flex: 1 0 200px;
+      flex: 0 0 204px;
       display: flex;
       height: 100%;
-      width: 100%;
+      width: 204px;
       padding: 0 0 8px;
       flex-direction: column;
       align-self: stretch;
@@ -25,7 +25,8 @@
       -moz-user-select: none;
       -ms-user-select: none;
       overflow: hidden;
-      border-right: 1px solid var(--divider-color);
+      border-right: none;
+      background-color: var(--background-color);
 
       .the-logo {
         position: relative;
@@ -82,7 +83,9 @@
     &__right {
       position: relative;
       flex: 1 1 100%;
+      min-width: 0;
       height: 100%;
+      background-color: var(--background-color);
 
       .the-bar {
         height: 36px;
@@ -265,7 +268,7 @@
 .layout.layout--nav-collapsed {
   --layout-nav-collapsed-width: 72px;
   --layout-nav-item-size: 52px;
-  --layout-nav-item-radius: 12px;
+  --layout-nav-item-radius: 18px;
   --layout-nav-logo-size: 56px;
 
   .layout-content {

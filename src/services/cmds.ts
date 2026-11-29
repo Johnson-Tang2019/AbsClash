@@ -17,6 +17,10 @@ import type {
   ProfileCreate,
 } from './bindings'
 
+export async function getAppTraffic(days: number) {
+  return commands.getAppTraffic(days)
+}
+
 export type {
   RunningMode,
   RunStateView_Serialize as RunState,

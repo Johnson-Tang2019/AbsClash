@@ -6,9 +6,9 @@ import {
 } from '@mui/icons-material'
 import {
   Box,
+  Button,
   Typography,
   Stack,
-  Paper,
   Tooltip,
   alpha,
   useTheme,
@@ -36,44 +36,35 @@ interface TabButtonProps {
 // Tab组件
 const TabButton: FC<TabButtonProps> = memo(
   ({ isActive, onClick, icon: Icon, label, hasIndicator = false }) => (
-    <Paper
-      elevation={isActive ? 2 : 0}
+    <Button
+      aria-pressed={isActive}
       onClick={onClick}
       sx={{
-        cursor: 'pointer',
-        px: 2,
+        px: 1.5,
         py: 1,
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
         gap: 1,
-        bgcolor: isActive ? 'primary.main' : 'background.paper',
-        color: isActive ? 'primary.contrastText' : 'text.primary',
-        borderRadius: 1.5,
+        bgcolor: isActive ? 'primary.main' : 'action.hover',
+        color: isActive ? 'primary.contrastText' : 'text.secondary',
+        borderRadius: '20px',
         flex: 1,
-        maxWidth: 160,
-        transition: 'all 0.2s ease-in-out',
+        minWidth: 0,
+        minHeight: 48,
+        transition: 'background-color 0.2s ease, color 0.2s ease',
         position: 'relative',
         '&:hover': {
-          transform: 'translateY(-1px)',
-          boxShadow: 1,
+          bgcolor: isActive ? 'primary.main' : 'action.selected',
         },
-        '&:after': isActive
-          ? {
-              content: '""',
-              position: 'absolute',
-              bottom: -9,
-              left: '50%',
-              width: 2,
-              height: 9,
-              bgcolor: 'primary.main',
-              transform: 'translateX(-50%)',
-            }
-          : {},
       }}
     >
       <Icon fontSize="small" />
-      <Typography variant="body2" sx={{ fontWeight: isActive ? 600 : 400 }}>
+      <Typography
+        variant="body2"
+        component="span"
+        sx={{ fontWeight: isActive ? 600 : 400 }}
+      >
         {label}
       </Typography>
       {hasIndicator && (
@@ -82,14 +73,14 @@ const TabButton: FC<TabButtonProps> = memo(
             width: 8,
             height: 8,
             borderRadius: '50%',
-            bgcolor: isActive ? '#fff' : 'success.main',
+            bgcolor: isActive ? 'primary.contrastText' : 'success.main',
             position: 'absolute',
             top: 8,
             right: 8,
           }}
         />
       )}
-    </Paper>
+    </Button>
   ),
 )
 
@@ -106,15 +97,10 @@ const TabDescription: FC<TabDescriptionProps> = memo(
         variant="caption"
         component="div"
         sx={{
-          width: '95%',
+          width: '100%',
           textAlign: 'center',
           color: 'text.secondary',
-          p: 0.8,
-          borderRadius: 1,
-          borderColor: 'primary.main',
-          borderWidth: 1,
-          borderStyle: 'solid',
-          backgroundColor: 'background.paper',
+          py: 0.5,
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
@@ -185,6 +171,8 @@ export const ProxyTunCard: FC = () => {
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', width: '100%' }}>
       <Stack
+        role="group"
+        aria-label={t('home.page.cards.networkSettings')}
         direction="row"
         spacing={1}
         sx={{
@@ -229,9 +217,9 @@ export const ProxyTunCard: FC = () => {
       <Box
         sx={{
           mt: 0,
-          p: 1,
-          bgcolor: alpha(theme.palette.primary.main, 0.04),
-          borderRadius: 2,
+          p: 1.25,
+          bgcolor: alpha(theme.palette.primary.main, 0.06),
+          borderRadius: '18px',
         }}
       >
         <ProxyControlSwitches

@@ -24,3 +24,4 @@ pub mod win_uwp;
 
 pub use self::{manager::CoreManager, timer::Timer, updater::SilentUpdater};
 pub use notify::{handle, notification};
+pub(crate) mod app_traffic;

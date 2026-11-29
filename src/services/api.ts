@@ -79,15 +79,22 @@ const IP_CHECK_SERVICES: ServiceConfig[] = [
     mapping: (data) => ({
       ip: data.ip || '',
       country_code: data.location?.country_code || '',
-      country: data.location?.country || '',
-      region: data.location?.state || '',
-      city: data.location?.city || '',
-      organization: data.asn?.org || data.company?.name || '',
-      asn: data.asn?.asn || 0,
+      country: data.location?.country || data.country || '',
+      region: data.location?.state || data.region || '',
+      city: data.location?.city || data.city || '',
+      organization:
+        data.asn?.org ||
+        data.company?.name ||
+        (typeof data.company === 'string' ? data.company : ''),
+      asn:
+        data.asn?.asn ||
+        (typeof data.asn === 'string'
+          ? Number(data.asn.match(/^AS(\d+)/)?.[1]) || 0
+          : 0),
       asn_organization: data.asn?.org || '',
-      longitude: data.location?.longitude || 0,
-      latitude: data.location?.latitude || 0,
-      timezone: data.location?.timezone || '',
+      longitude: data.location?.longitude ?? data.lon ?? 0,
+      latitude: data.location?.latitude ?? data.lat ?? 0,
+      timezone: data.location?.timezone || data.timezone || '',
     }),
   },
   {
@@ -213,7 +220,7 @@ const resolveProxyBasicAuth = async (
   }
 }
 
-const resolveIpProxy = async () => {
+export const resolveIpProxy = async () => {
   const { mixedPort, allowLan, bindAddress, authentication } =
     await getBaseConfig()
   const proxyUrl = `http://${getProxyHost(allowLan, bindAddress)}:${mixedPort}`
@@ -231,7 +238,7 @@ const resolveIpProxy = async () => {
 
 // 获取当前IP和地理位置信息
 export const getIpInfo = async (): Promise<
-  IpInfo & { lastFetchTs: number }
+  IpInfo & { lastFetchTs: number; source: string }
 > => {
   // 配置参数
   const maxRetries = 2
@@ -289,6 +296,7 @@ export const getIpInfo = async (): Promise<
               return Object.assign(service.mapping(data), {
                 // use last fetch success timestamp
                 lastFetchTs: Date.now(),
+                source: service.url,
               })
             } else {
               return bail(new Error(`无效的响应格式 from ${service.url}`))
