@@ -15,6 +15,7 @@ const temporary = check
   ? fs.mkdtempSync(path.join(os.tmpdir(), 'verge-contract-'))
   : null
 const output = temporary ? path.join(temporary, 'bindings.ts') : BINDINGS
+const normalizeLineEndings = (text) => text.replaceAll('\r\n', '\n')
 try {
   execFileSync(
     'cargo',
@@ -38,17 +39,18 @@ try {
       '--stdin-file-path',
       BINDINGS,
     ],
-    { cwd: ROOT, input: fs.readFileSync(output) },
+    { cwd: ROOT, input: fs.readFileSync(output), encoding: 'utf8' },
   )
+  const normalized = normalizeLineEndings(formatted)
   if (check) {
-    if (!formatted.equals(fs.readFileSync(BINDINGS))) {
+    if (normalized !== normalizeLineEndings(fs.readFileSync(BINDINGS, 'utf8'))) {
       console.error(
         'IPC bindings are out of date. Run pnpm gen:contract and commit the generated file.',
       )
       process.exitCode = 1
     }
   } else {
-    fs.writeFileSync(BINDINGS, formatted)
+    fs.writeFileSync(BINDINGS, normalized)
   }
 } finally {
   if (temporary) fs.rmSync(temporary, { recursive: true, force: true })

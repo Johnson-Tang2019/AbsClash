@@ -1,6 +1,6 @@
 # AbsClash
 
-AbsClash 是基于 Clash Verge Rev 的桌面客户端改造项目，增加了参考 FlClash 的首页界面和按应用统计的代理流量分析。本仓库包含应用改造后可直接构建的完整源码。
+AbsClash 是基于 Clash Verge Rev 的桌面客户端改造项目，增加了参考 FlClash 的首页界面和按应用统计的代理流量分析。本仓库包含已应用改造的完整源码。
 
 上游为 `clash-verge-rev/clash-verge-rev`，锁定 `dev` 分支提交 `e04fae62d961e2fda8dd71b1e792499828e8e0cd`。该提交的客户端版本为 **2.6.0**。
 
@@ -64,24 +64,26 @@ cd AbsClash
 ```powershell
 pnpm install --frozen-lockfile
 pnpm run prebuild x86_64-pc-windows-msvc
-pnpm gen:contract
-pnpm typecheck
+pnpm run web:build
+pnpm gen:contract --check
 pnpm exec vitest run src/utils/app-traffic.test.ts src/utils/ip-reputation.test.ts
-cargo test -p clash-verge core::app_traffic::model::tests --locked
+cargo test -p clash-verge --lib --features clippy --locked core::app_traffic::model::tests
 pnpm exec tauri build --config local-build.json
 ```
 
-`prebuild` 会下载上游使用的 Mihomo 和服务程序。`gen:contract` 在具备原生开发环境的机器上重新生成完整前后端接口，然后类型检查与构建会验证整合结果。`local-build.json` 只关闭需要官方私钥的自动更新产物生成，不绕过编译或校验。
+`prebuild` 下载上游使用的 Mihomo 和服务程序。`web:build` 执行类型检查并生成原生编译所需的前端产物。`gen:contract --check` 核对 Rust IPC 定义与已提交的 TypeScript 绑定。`local-build.json` 关闭需要官方私钥签名的自动更新产物生成。
 
 Windows NSIS 安装包通常输出到源码目录 `target\release\bundle\nsis`。安装包需在本地构建。自编译版本仍沿用上游应用标识和配置目录，安装前应先备份现有配置、退出正在运行的原版客户端。后续安装官方更新会覆盖定制功能；应先将补丁移植到相应的新上游版本。
 
-## 已完成的验证与尚未完成的验证
+## 验证结果
 
-前端完整 TypeScript 检查、整个 src 的 ESLint、Vite 生产构建均通过。五条前端测试覆盖按实际路由聚合、同名不同路径区分、CSV 文本安全，以及 IP 信誉字段缺失和 IP 响应匹配。Rust 统计模型在独立最小程序中真实编译并通过四个测试，覆盖断线与内核重启去重、跨天增量和历史重载、内部连接排除及 Direct 类型识别，以及本地日期回拨后保留历史。实际 collector 代码另在保留真实任务调度器、替换 Tauri/IO 边界的检查程序中通过类型检查和相应 Clippy 规则。
+Windows x64 上通过了 TypeScript 检查、ESLint、37 项 Vitest 测试和 Vite 生产构建。Rust 应用代码通过了 `cargo check -p clash-verge --lib --features clippy --locked`。应用流量模型的 4 项测试在 Windows 上通过，覆盖断线与内核重启后的基线、跨天增量和历史重载、内部连接排除和直连识别，以及本地日期回拨。
 
-当前构建环境缺少 Linux GLib/WebKit 开发库，完整 Tauri 原生编译和原版完整接口生成命令未通过环境检查。新增绑定由实际 Rust 类型通过 Specta 生成，命令签名从实际 Rust 定义解析合入，未手写仿造字段或放宽项目 IPC 边界。应在 Windows 原生环境重新运行 `pnpm gen:contract` 和上述构建命令；本次不能宣称已验证真实 Windows 代理/TUN 切换、实际进程归属、全天后台运行或安装包。
+Windows x64 上已运行 `pnpm gen:contract --check`，Rust 生成的 IPC 绑定与仓库一致。该检查使用上游 CI 的资源占位方式，验证结束后移除占位文件。生成脚本统一输出 LF，避免 Windows 与 Linux 的换行差异造成误报。
 
-实际 React 组件在浏览器中通过 14 组界面与交互检查，包括代理/直连/全部合计、应用搜索后的占比分母、IP 显隐、未知信誉、手动信誉查询、显式代理参数、本机缓存、关闭自动刷新后的偏好保持、刷新失败提示，以及深色、浅色和 1024×660 小窗口无水平溢出。未发现未处理的 JavaScript 错误或未知 IPC 调用。测试使用模拟原生接口、HTTP 响应和演示流量，只证明布局与前端交互，不证明真实网络行为。交付中不会将演示流量计为你的真实使用数据。
+本次 `prebuild` 下载 Mihomo Alpha 资源时连接超时，Windows 安装包尚未生成。真实系统代理和 TUN 切换、实际进程归属以及全天后台采集尚待实机验证。
+
+此前使用模拟原生接口和 HTTP 响应完成了 14 组浏览器交互检查，覆盖路由筛选和占比、IP 显隐、信誉查询与缓存、自动刷新偏好、失败提示，以及深色、浅色和 1024×660 窗口布局。
 
 ## 主要改动位置
 
