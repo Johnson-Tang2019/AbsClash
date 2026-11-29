@@ -1,0 +1,4073 @@
+diff --git a/src-tauri/src/cmd/app_traffic.rs b/src-tauri/src/cmd/app_traffic.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..93b51097d18491820d7a10bb23146029828a1ee5
+--- /dev/null
++++ b/src-tauri/src/cmd/app_traffic.rs
+@@ -0,0 +1,21 @@
++use super::CmdResult;
++use crate::{
++    config::Config,
++    core::app_traffic::{self, AppTrafficReport},
++};
++
++#[tauri::command]
++#[specta::specta]
++pub async fn get_app_traffic(days: u16) -> CmdResult<AppTrafficReport> {
++    let mut report = app_traffic::report(days);
++    let runtime = Config::runtime().await;
++    report.process_mode = runtime
++        .latest_arc()
++        .config
++        .as_ref()
++        .and_then(|config| config.get("find-process-mode"))
++        .and_then(|value| value.as_str())
++        .unwrap_or("strict")
++        .to_owned();
++    Ok(report)
++}
+diff --git a/src-tauri/src/cmd/mod.rs b/src-tauri/src/cmd/mod.rs
+index 940b0c216b88e75c014823602160cb6fbf882222..8b845534853f8472f967d7329e70624b43bf5077 100644
+--- a/src-tauri/src/cmd/mod.rs
++++ b/src-tauri/src/cmd/mod.rs
+@@ -93,6 +93,7 @@ pub fn proxy_aware_error(error: &anyhow::Error) -> CommandFailure {
+ 
+ // Command modules
+ pub mod app;
++pub mod app_traffic;
+ pub mod backup;
+ pub mod clash;
+ pub mod lightweight;
+@@ -112,6 +113,7 @@ pub mod webdav;
+ 
+ // Re-export all command functions for backwards compatibility
+ pub use app::*;
++pub use app_traffic::*;
+ pub use backup::*;
+ pub use clash::*;
+ pub use lightweight::*;
+diff --git a/src-tauri/src/core/app_traffic.rs b/src-tauri/src/core/app_traffic.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..acb535573cf68152d2aea69b33643d1efa865fcf
+--- /dev/null
++++ b/src-tauri/src/core/app_traffic.rs
+@@ -0,0 +1,266 @@
++mod model;
++
++pub use model::AppTrafficReport;
++use model::{ConnectionSample, History, Sample, TrafficModel, classify_route};
++
++use crate::{
++    core::{CoreManager, handle::Handle},
++    process::AsyncHandler,
++    utils::{dirs, help},
++};
++use anyhow::{Context as _, Result, bail};
++use clash_verge_logging::{Type, logging};
++use clash_verge_task::scheduled_task::{self, Next, ScheduledTask};
++use parking_lot::Mutex;
++use std::{
++    collections::HashMap,
++    sync::{
++        LazyLock,
++        atomic::{AtomicBool, Ordering},
++    },
++    time::Duration,
++};
++use tokio::time::{Instant, timeout};
++
++const HISTORY_FILE: &str = "application-traffic-v1.json";
++const MAX_HISTORY_BYTES: u64 = 64 * 1024 * 1024;
++const SAVE_INTERVAL: Duration = Duration::from_secs(10);
++const REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
++
++#[derive(Default)]
++struct CollectorState {
++    model: TrafficModel,
++    proxy_types: HashMap<String, String>,
++    proxy_generation: Option<u64>,
++    last_proxy_refresh: Option<Instant>,
++    persisted_revision: u64,
++    last_save: Option<Instant>,
++    storage_error: Option<String>,
++    preserve_unreadable_file: bool,
++}
++
++#[derive(Default)]
++struct Collector {
++    started: AtomicBool,
++    state: Mutex<CollectorState>,
++    storage: tokio::sync::Mutex<()>,
++}
++
++static COLLECTOR: LazyLock<Collector> = LazyLock::new(Collector::default);
++
++struct PollPolicy {
++    due: Instant,
++}
++
++impl ScheduledTask for PollPolicy {
++    type Input = ();
++    type Work = ();
++    type Output = ();
++
++    fn on_input(&mut self, (): (), _: Instant) {}
++
++    fn next(&mut self, now: Instant) -> Next<()> {
++        if now < self.due {
++            Next::At(self.due)
++        } else {
++            Next::Run(())
++        }
++    }
++
++    fn finished(&mut self, (): (), result: std::thread::Result<()>, now: Instant) {
++        if result.is_err() {
++            logging!(warn, Type::System, "Application traffic sampling panicked");
++        }
++        self.due = now + Duration::from_secs(1);
++    }
++}
++
++pub(crate) fn start() {
++    if COLLECTOR.started.swap(true, Ordering::AcqRel) {
++        return;
++    }
++    AsyncHandler::spawn(|| async {
++        if let Err(error) = load_history().await {
++            let mut state = COLLECTOR.state.lock();
++            state.storage_error = Some(format!("History could not be loaded: {error:#}"));
++            state.preserve_unreadable_file = true;
++            drop(state);
++            logging!(
++                warn,
++                Type::System,
++                "Application traffic history could not be loaded: {error:#}"
++            );
++        }
++        let (_, driver) = scheduled_task::new(PollPolicy { due: Instant::now() }, |()| sample_once());
++        driver.await;
++    });
++}
++
++async fn load_history() -> Result<()> {
++    let _storage = COLLECTOR.storage.lock().await;
++    let path = dirs::app_home_dir()?.join(HISTORY_FILE);
++    let metadata = match tokio::fs::metadata(&path).await {
++        Ok(metadata) => metadata,
++        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
++        Err(error) => return Err(error.into()),
++    };
++    if metadata.len() > MAX_HISTORY_BYTES {
++        bail!("history exceeds the 64 MiB limit");
++    }
++    let history: History = serde_json::from_slice(&tokio::fs::read(path).await?)?;
++    if history.version != 1 {
++        bail!("unsupported history version {}", history.version);
++    }
++    COLLECTOR.state.lock().model.history = history;
++    Ok(())
++}
++
++async fn refresh_proxy_types(generation: u64) {
++    let refresh = {
++        let state = COLLECTOR.state.lock();
++        state.proxy_generation != Some(generation)
++            || state
++                .last_proxy_refresh
++                .is_none_or(|last| last.elapsed() >= Duration::from_secs(30))
++    };
++    if !refresh {
++        return;
++    }
++    let response = timeout(REQUEST_TIMEOUT, Handle::mihomo().get_proxies()).await;
++    let mut state = COLLECTOR.state.lock();
++    if state.proxy_generation != Some(generation) {
++        state.proxy_types.clear();
++        state.proxy_generation = Some(generation);
++    }
++    state.last_proxy_refresh = Some(Instant::now());
++    if let Ok(Ok(proxies)) = response {
++        state.proxy_types = proxies
++            .proxies
++            .into_iter()
++            .map(|(name, proxy)| (name, proxy.proxy_type.as_str().to_owned()))
++            .collect();
++    }
++}
++
++async fn sample_once() {
++    if Handle::global().is_exiting() {
++        COLLECTOR.state.lock().model.collecting = false;
++        flush_and_log().await;
++        return;
++    }
++    let Some(generation) = CoreManager::global().current_core_readiness_generation() else {
++        COLLECTOR.state.lock().model.collecting = false;
++        flush_if_due().await;
++        return;
++    };
++    refresh_proxy_types(generation).await;
++    let response = timeout(REQUEST_TIMEOUT, Handle::mihomo().get_connections()).await;
++    match response {
++        Ok(Ok(snapshot))
++            if CoreManager::global().current_core_readiness_generation() == Some(generation)
++                && !Handle::global().is_exiting() =>
++        {
++            let now = chrono::Local::now();
++            let date = now.format("%Y-%m-%d").to_string();
++            let mut state = COLLECTOR.state.lock();
++            let connections = snapshot
++                .connections
++                .unwrap_or_default()
++                .into_iter()
++                .map(|connection| {
++                    let route = classify_route(connection.chains.first().map(String::as_str), &state.proxy_types);
++                    ConnectionSample {
++                        id: connection.id,
++                        start: connection.start,
++                        inner: connection
++                            .metadata
++                            .connection_type
++                            .as_str()
++                            .eq_ignore_ascii_case("inner"),
++                        process: connection.metadata.process,
++                        path: connection.metadata.process_path,
++                        route,
++                        upload: connection.upload,
++                        download: connection.download,
++                    }
++                })
++                .collect();
++            state.model.ingest(
++                Sample {
++                    upload: snapshot.upload_total,
++                    download: snapshot.download_total,
++                    connections,
++                },
++                &date,
++                now.timestamp_millis(),
++                generation,
++            );
++        }
++        _ => COLLECTOR.state.lock().model.collecting = false,
++    }
++    flush_if_due().await;
++}
++
++async fn flush_if_due() {
++    let due = COLLECTOR
++        .state
++        .lock()
++        .last_save
++        .is_none_or(|last| last.elapsed() >= SAVE_INTERVAL);
++    if due {
++        flush_and_log().await;
++    }
++}
++
++async fn flush_and_log() {
++    if let Err(error) = flush().await {
++        logging!(
++            warn,
++            Type::System,
++            "Application traffic history could not be saved: {error:#}"
++        );
++    }
++}
++
++pub(crate) async fn flush() -> Result<()> {
++    let _storage = COLLECTOR.storage.lock().await;
++    let pending = {
++        let mut state = COLLECTOR.state.lock();
++        state.last_save = Some(Instant::now());
++        if state.preserve_unreadable_file || state.persisted_revision == state.model.revision {
++            return Ok(());
++        }
++        (state.model.revision, serde_json::to_string(&state.model.history)?)
++    };
++    let result = async {
++        if pending.1.len() as u64 > MAX_HISTORY_BYTES {
++            bail!("history exceeds the 64 MiB limit");
++        }
++        let path = dirs::app_home_dir()?.join(HISTORY_FILE);
++        // The existing writer accepts pre-serialized UTF-8 and atomically replaces the destination.
++        help::save_yaml_str(&path, &pending.1, None)
++            .await
++            .context("persist application traffic")
++    }
++    .await;
++    let mut state = COLLECTOR.state.lock();
++    match &result {
++        Ok(()) => {
++            state.persisted_revision = pending.0;
++            state.storage_error = None;
++        }
++        Err(error) => state.storage_error = Some(format!("History could not be saved: {error:#}")),
++    }
++    result
++}
++
++pub(crate) fn report(days: u16) -> AppTrafficReport {
++    let now = chrono::Local::now();
++    let state = COLLECTOR.state.lock();
++    state.model.report(
++        days,
++        &now.format("%Y-%m-%d").to_string(),
++        now.timestamp_millis(),
++        state.storage_error.clone(),
++    )
++}
+diff --git a/src-tauri/src/core/app_traffic/model.rs b/src-tauri/src/core/app_traffic/model.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..ee93a4ff27a0bde2d8c2aa9291962d7f4691a90a
+--- /dev/null
++++ b/src-tauri/src/core/app_traffic/model.rs
+@@ -0,0 +1,458 @@
++use chrono::{DateTime, Days, NaiveDate};
++use serde::{Deserialize, Serialize};
++use std::collections::{BTreeMap, HashMap};
++
++pub(super) const RETENTION_DAYS: u16 = 90;
++const MAX_ROWS_PER_DAY: usize = 1024;
++const MAX_CONNECTIONS: usize = 32_768;
++
++#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
++#[serde(rename_all = "lowercase")]
++pub enum AppTrafficRoute {
++    Proxy,
++    Direct,
++    Rejected,
++    Unknown,
++}
++
++#[derive(Clone, Debug, Serialize, specta::Type)]
++#[serde(rename_all = "camelCase")]
++pub struct AppTrafficRow {
++    pub app_id: String,
++    pub name: String,
++    pub path: Option<String>,
++    pub route: AppTrafficRoute,
++    pub upload: u64,
++    pub download: u64,
++    pub active_connections: u32,
++    pub upload_rate: u64,
++    pub download_rate: u64,
++    pub last_seen_at: i64,
++}
++
++#[derive(Default, Serialize, specta::Type)]
++#[serde(rename_all = "camelCase")]
++pub struct AppTrafficDay {
++    pub date: String,
++    pub upload: u64,
++    pub download: u64,
++    pub proxy_upload: u64,
++    pub proxy_download: u64,
++    pub direct_upload: u64,
++    pub direct_download: u64,
++}
++
++#[derive(Serialize, specta::Type)]
++#[serde(rename_all = "camelCase")]
++pub struct AppTrafficReport {
++    pub first_at: Option<i64>,
++    pub last_sample_at: Option<i64>,
++    pub retention_days: u16,
++    pub days: u16,
++    pub collecting: bool,
++    pub process_mode: String,
++    pub storage_error: Option<String>,
++    pub rows: Vec<AppTrafficRow>,
++    pub daily: Vec<AppTrafficDay>,
++    pub sampled_upload: u64,
++    pub sampled_download: u64,
++    pub observed_upload: u64,
++    pub observed_download: u64,
++    pub unattributed_upload: u64,
++    pub unattributed_download: u64,
++}
++
++#[derive(Clone, Deserialize, Serialize)]
++#[serde(rename_all = "camelCase")]
++pub(super) struct StoredRow {
++    app_id: String,
++    name: String,
++    path: Option<String>,
++    route: AppTrafficRoute,
++    upload: u64,
++    download: u64,
++    last_seen_at: i64,
++}
++
++impl StoredRow {
++    fn view(&self) -> AppTrafficRow {
++        AppTrafficRow {
++            app_id: self.app_id.clone(),
++            name: self.name.clone(),
++            path: self.path.clone(),
++            route: self.route,
++            upload: self.upload,
++            download: self.download,
++            active_connections: 0,
++            upload_rate: 0,
++            download_rate: 0,
++            last_seen_at: self.last_seen_at,
++        }
++    }
++}
++
++#[derive(Clone, Default, Deserialize, Serialize)]
++#[serde(rename_all = "camelCase")]
++pub(super) struct StoredDay {
++    rows: BTreeMap<String, StoredRow>,
++    observed_upload: u64,
++    observed_download: u64,
++}
++
++#[derive(Clone, Deserialize, Serialize)]
++#[serde(rename_all = "camelCase")]
++pub(super) struct History {
++    pub version: u8,
++    first_at: Option<i64>,
++    days: BTreeMap<String, StoredDay>,
++}
++
++impl Default for History {
++    fn default() -> Self {
++        Self {
++            version: 1,
++            first_at: None,
++            days: BTreeMap::new(),
++        }
++    }
++}
++
++pub(super) struct ConnectionSample {
++    pub id: String,
++    pub start: String,
++    pub process: String,
++    pub path: String,
++    pub inner: bool,
++    pub route: AppTrafficRoute,
++    pub upload: u64,
++    pub download: u64,
++}
++
++pub(super) struct Sample {
++    pub upload: u64,
++    pub download: u64,
++    pub connections: Vec<ConnectionSample>,
++}
++
++struct Cursor {
++    upload: u64,
++    download: u64,
++}
++
++#[derive(Default)]
++pub(super) struct TrafficModel {
++    pub history: History,
++    pub collecting: bool,
++    pub revision: u64,
++    last_sample_at: Option<i64>,
++    generation: Option<u64>,
++    totals: Option<(u64, u64)>,
++    cursors: HashMap<String, Cursor>,
++    live: BTreeMap<String, AppTrafficRow>,
++}
++
++fn row_key(app_id: &str, route: AppTrafficRoute) -> String {
++    format!("{app_id}\0{route:?}")
++}
++
++fn app_row(connection: &ConnectionSample, now: i64) -> StoredRow {
++    let path = connection.path.trim();
++    let (app_id, name, path) = if !path.is_empty() {
++        let identity = if cfg!(windows) {
++            path.to_lowercase()
++        } else {
++            path.to_owned()
++        };
++        let name = path.rsplit(['/', '\\']).next().unwrap_or(path).to_owned();
++        (format!("path:{identity}"), name, Some(path.to_owned()))
++    } else if !connection.process.trim().is_empty() {
++        let name = connection.process.trim().to_owned();
++        (format!("process:{name}"), name, None)
++    } else {
++        ("unknown".to_owned(), "Unidentified application".to_owned(), None)
++    };
++    StoredRow {
++        app_id,
++        name,
++        path,
++        route: connection.route,
++        upload: 0,
++        download: 0,
++        last_seen_at: now,
++    }
++}
++
++pub(super) fn classify_route(leaf: Option<&str>, proxy_types: &HashMap<String, String>) -> AppTrafficRoute {
++    let Some(leaf) = leaf else {
++        return AppTrafficRoute::Unknown;
++    };
++    let Some(adapter) = proxy_types.get(leaf).map(String::as_str).or(match leaf {
++        "DIRECT" | "REJECT" | "REJECT-DROP" => Some(leaf),
++        _ => None,
++    }) else {
++        return AppTrafficRoute::Unknown;
++    };
++    match adapter.to_ascii_lowercase().as_str() {
++        "direct" => AppTrafficRoute::Direct,
++        "reject" | "rejectdrop" | "reject-drop" => AppTrafficRoute::Rejected,
++        "shadowsocks" | "shadowsocksr" | "snell" | "socks5" | "http" | "vmess" | "vless" | "trojan" | "hysteria"
++        | "hysteria2" | "wireguard" | "tuic" | "ssh" | "mieru" | "masque" | "anytls" | "sudoku" | "trusttunnel"
++        | "openvpn" | "tailscale" | "gostrelay" | "shadowquic" => AppTrafficRoute::Proxy,
++        _ => AppTrafficRoute::Unknown,
++    }
++}
++
++fn cutoff(today: &str, days: u16) -> String {
++    NaiveDate::parse_from_str(today, "%Y-%m-%d")
++        .ok()
++        .and_then(|day| day.checked_sub_days(Days::new(u64::from(days.saturating_sub(1)))))
++        .map_or_else(|| today.to_owned(), |day| day.to_string())
++}
++
++impl TrafficModel {
++    pub fn ingest(&mut self, sample: Sample, date: &str, now: i64, generation: u64) {
++        let baseline = self.generation != Some(generation) || self.last_sample_at.is_none();
++        if baseline {
++            self.cursors.clear();
++            self.totals = None;
++        }
++        let elapsed = self
++            .last_sample_at
++            .map_or(0, |previous| now.saturating_sub(previous).max(0) as u64);
++        let previous_at = self.last_sample_at.unwrap_or(now);
++        self.history.first_at.get_or_insert(now);
++        self.generation = Some(generation);
++        self.collecting = true;
++        self.live.clear();
++
++        let keep_from = cutoff(date, RETENTION_DAYS);
++        self.history.days.retain(|day, _| day >= &keep_from);
++        if !self.history.days.contains_key(date) && self.history.days.len() >= usize::from(RETENTION_DAYS) {
++            self.history.days.pop_first();
++        }
++        let day = self.history.days.entry(date.to_owned()).or_default();
++        if let Some((previous_up, previous_down)) = self.totals {
++            day.observed_upload = day
++                .observed_upload
++                .saturating_add(sample.upload.saturating_sub(previous_up));
++            day.observed_download = day
++                .observed_download
++                .saturating_add(sample.download.saturating_sub(previous_down));
++        }
++        self.totals = Some((sample.upload, sample.download));
++        let mut next_cursors = HashMap::new();
++        for connection in sample
++            .connections
++            .into_iter()
++            .filter(|connection| !connection.inner)
++            .take(MAX_CONNECTIONS)
++        {
++            if connection.id.is_empty() {
++                continue;
++            }
++            let connection_key = format!("{}\0{}", connection.id, connection.start);
++            if next_cursors.contains_key(&connection_key) {
++                continue;
++            }
++            let previous = self.cursors.get(&connection_key);
++            let new_since_previous = !baseline
++                && DateTime::parse_from_rfc3339(&connection.start)
++                    .is_ok_and(|start| start.timestamp_millis() >= previous_at);
++            let (upload, download) = match previous {
++                Some(previous) => (
++                    connection.upload.saturating_sub(previous.upload),
++                    connection.download.saturating_sub(previous.download),
++                ),
++                None if new_since_previous => (connection.upload, connection.download),
++                None => (0, 0),
++            };
++            next_cursors.insert(
++                connection_key,
++                Cursor {
++                    upload: connection.upload,
++                    download: connection.download,
++                },
++            );
++            let mut row = app_row(&connection, now);
++            let mut key = row_key(&row.app_id, row.route);
++            if !day.rows.contains_key(&key) && day.rows.len() >= MAX_ROWS_PER_DAY {
++                row.app_id = "overflow".to_owned();
++                row.name = "Other applications (daily limit)".to_owned();
++                row.path = None;
++                key = row_key(&row.app_id, row.route);
++            }
++            let live = self.live.entry(key.clone()).or_insert_with(|| row.view());
++            live.active_connections = live.active_connections.saturating_add(1);
++            if elapsed > 0 && !baseline {
++                live.upload_rate = live.upload_rate.saturating_add(upload.saturating_mul(1000) / elapsed);
++                live.download_rate = live
++                    .download_rate
++                    .saturating_add(download.saturating_mul(1000) / elapsed);
++            }
++            let row = day.rows.entry(key).or_insert(row);
++            row.upload = row.upload.saturating_add(upload);
++            row.download = row.download.saturating_add(download);
++            row.last_seen_at = now;
++        }
++        self.cursors = next_cursors;
++        self.last_sample_at = Some(now);
++        self.revision = self.revision.wrapping_add(1);
++    }
++
++    pub fn report(&self, days: u16, date: &str, now: i64, storage_error: Option<String>) -> AppTrafficReport {
++        let days = days.clamp(1, RETENTION_DAYS);
++        let keep_from = cutoff(date, days);
++        let collecting = self.collecting && self.last_sample_at.is_some_and(|last| now.saturating_sub(last) < 5000);
++        let mut rows: BTreeMap<String, AppTrafficRow> = BTreeMap::new();
++        let mut daily = Vec::new();
++        let mut observed_upload = 0_u64;
++        let mut observed_download = 0_u64;
++        for (date, day) in self.history.days.range(keep_from..=date.to_owned()) {
++            observed_upload = observed_upload.saturating_add(day.observed_upload);
++            observed_download = observed_download.saturating_add(day.observed_download);
++            let mut summary = AppTrafficDay {
++                date: date.clone(),
++                ..Default::default()
++            };
++            for (key, stored) in &day.rows {
++                summary.upload = summary.upload.saturating_add(stored.upload);
++                summary.download = summary.download.saturating_add(stored.download);
++                match stored.route {
++                    AppTrafficRoute::Proxy => {
++                        summary.proxy_upload = summary.proxy_upload.saturating_add(stored.upload);
++                        summary.proxy_download = summary.proxy_download.saturating_add(stored.download);
++                    }
++                    AppTrafficRoute::Direct => {
++                        summary.direct_upload = summary.direct_upload.saturating_add(stored.upload);
++                        summary.direct_download = summary.direct_download.saturating_add(stored.download);
++                    }
++                    _ => {}
++                }
++                if let Some(row) = rows.get_mut(key) {
++                    row.upload = row.upload.saturating_add(stored.upload);
++                    row.download = row.download.saturating_add(stored.download);
++                    row.last_seen_at = row.last_seen_at.max(stored.last_seen_at);
++                } else {
++                    rows.insert(key.clone(), stored.view());
++                }
++            }
++            daily.push(summary);
++        }
++        if collecting {
++            for (key, current) in &self.live {
++                let row = rows.entry(key.clone()).or_insert_with(|| current.clone());
++                row.active_connections = current.active_connections;
++                row.upload_rate = current.upload_rate;
++                row.download_rate = current.download_rate;
++            }
++        }
++        let mut rows: Vec<_> = rows.into_values().collect();
++        rows.sort_by_key(|row| std::cmp::Reverse(row.upload.saturating_add(row.download)));
++        let sampled_upload = rows.iter().fold(0_u64, |total, row| total.saturating_add(row.upload));
++        let sampled_download = rows.iter().fold(0_u64, |total, row| total.saturating_add(row.download));
++        AppTrafficReport {
++            first_at: self.history.first_at,
++            last_sample_at: self.last_sample_at,
++            retention_days: RETENTION_DAYS,
++            days,
++            collecting,
++            process_mode: "unknown".to_owned(),
++            storage_error,
++            rows,
++            daily,
++            sampled_upload,
++            sampled_download,
++            observed_upload,
++            observed_download,
++            unattributed_upload: observed_upload.saturating_sub(sampled_upload),
++            unattributed_download: observed_download.saturating_sub(sampled_download),
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::{AppTrafficRoute, ConnectionSample, HashMap, Sample, TrafficModel, classify_route};
++
++    fn sample(id: &str, start: &str, upload: u64, inner: bool) -> Sample {
++        Sample {
++            upload,
++            download: 0,
++            connections: vec![ConnectionSample {
++                id: id.to_owned(),
++                start: start.to_owned(),
++                process: "browser.exe".to_owned(),
++                path: "C:\\Browser\\browser.exe".to_owned(),
++                inner,
++                route: AppTrafficRoute::Proxy,
++                upload,
++                download: 0,
++            }],
++        }
++    }
++
++    #[test]
++    fn baselines_reconnects_and_core_restarts_do_not_recount_counters() {
++        let mut model = TrafficModel::default();
++        model.ingest(sample("a", "2026-11-28T00:00:00Z", 100, false), "2026-11-28", 1000, 1);
++        model.ingest(sample("a", "2026-11-28T00:00:00Z", 130, false), "2026-11-28", 2000, 1);
++        model.collecting = false;
++        model.ingest(sample("a", "2026-11-28T00:00:00Z", 160, false), "2026-11-28", 5000, 1);
++        model.ingest(sample("b", "2026-11-28T00:00:00Z", 900, false), "2026-11-28", 6000, 2);
++        model.ingest(sample("b", "2026-11-28T00:00:00Z", 910, false), "2026-11-28", 7000, 2);
++        assert_eq!(model.report(1, "2026-11-28", 7000, None).sampled_upload, 70);
++    }
++
++    #[test]
++    fn history_survives_restart_without_recounting_and_cross_day_uses_only_delta()
++    -> Result<(), Box<dyn std::error::Error>> {
++        let mut model = TrafficModel::default();
++        model.ingest(sample("a", "2026-11-28T00:00:00Z", 100, false), "2026-11-28", 1000, 1);
++        model.ingest(sample("a", "2026-11-28T00:00:00Z", 130, false), "2026-11-28", 2000, 1);
++        model.ingest(sample("a", "2026-11-28T00:00:00Z", 150, false), "2026-11-29", 3000, 1);
++        assert_eq!(model.report(1, "2026-11-29", 3000, None).sampled_upload, 20);
++        let persisted = serde_json::to_string(&model.history)?;
++        let mut restored = TrafficModel {
++            history: serde_json::from_str(&persisted)?,
++            ..Default::default()
++        };
++        restored.ingest(sample("a", "2026-11-28T00:00:00Z", 200, false), "2026-11-29", 4000, 1);
++        restored.ingest(sample("a", "2026-11-28T00:00:00Z", 205, false), "2026-11-29", 5000, 1);
++        assert_eq!(restored.report(7, "2026-11-29", 5000, None).sampled_upload, 55);
++        assert_eq!(
++            restored.report(7, "2026-11-29", 5000, None).rows[0].active_connections,
++            1
++        );
++        assert_eq!(restored.report(7, "2026-11-29", 5000, None).rows[0].upload_rate, 5);
++        Ok(())
++    }
++
++    #[test]
++    fn inner_trackers_are_excluded_and_custom_direct_names_use_adapter_types() {
++        let types = HashMap::from([
++            ("Local route".to_owned(), "Direct".to_owned()),
++            ("Tokyo".to_owned(), "Vless".to_owned()),
++        ]);
++        assert_eq!(classify_route(Some("Local route"), &types), AppTrafficRoute::Direct);
++        assert_eq!(classify_route(Some("Tokyo"), &types), AppTrafficRoute::Proxy);
++        assert_eq!(classify_route(Some("Vless"), &types), AppTrafficRoute::Unknown);
++        assert_eq!(
++            classify_route(Some("Unresolved group"), &types),
++            AppTrafficRoute::Unknown
++        );
++        let mut model = TrafficModel::default();
++        model.ingest(sample("a", "2026-11-28T00:00:00Z", 100, true), "2026-11-28", 1000, 1);
++        model.ingest(sample("a", "2026-11-28T00:00:00Z", 200, true), "2026-11-28", 2000, 1);
++        assert!(model.report(1, "2026-11-28", 2000, None).rows.is_empty());
++    }
++
++    #[test]
++    fn moving_local_date_backwards_preserves_previously_saved_days() {
++        let mut model = TrafficModel::default();
++        model.ingest(sample("a", "2026-11-28T00:00:00Z", 100, false), "2026-11-29", 1000, 1);
++        model.ingest(sample("a", "2026-11-28T00:00:00Z", 200, false), "2026-11-29", 2000, 1);
++        model.ingest(sample("a", "2026-11-28T00:00:00Z", 250, false), "2026-11-28", 3000, 1);
++        assert_eq!(model.report(1, "2026-11-28", 3000, None).sampled_upload, 50);
++        assert_eq!(model.report(2, "2026-11-29", 3000, None).sampled_upload, 150);
++    }
++}
+diff --git a/src-tauri/src/core/mod.rs b/src-tauri/src/core/mod.rs
+index bad0022a7da95f2975899469d1977cf813a3f337..4f78367e4329532553c52f7270fadaa4e1355367 100644
+--- a/src-tauri/src/core/mod.rs
++++ b/src-tauri/src/core/mod.rs
+@@ -24,3 +24,4 @@ pub mod win_uwp;
+ 
+ pub use self::{manager::CoreManager, timer::Timer, updater::SilentUpdater};
+ pub use notify::{handle, notification};
++pub(crate) mod app_traffic;
+diff --git a/src-tauri/src/feat/window.rs b/src-tauri/src/feat/window.rs
+index c1e01cd9be2f968cb4a4ef850177dcd237af4dc3..b24a843a7bffd8e6ff79392a5e3b08c0c974f682 100644
+--- a/src-tauri/src/feat/window.rs
++++ b/src-tauri/src/feat/window.rs
+@@ -178,6 +178,9 @@ pub async fn quit() {
+ }
+ 
+ pub async fn clean_async() -> CleanupResult {
++    if let Err(error) = crate::core::app_traffic::flush().await {
++        logging!(warn, Type::System, "Application traffic history flush failed: {error:#}");
++    }
+     let stop_error = Mutex::new(None);
+     let mut result = run_interactive_cleanup_transition(
+         || async {
+diff --git a/src-tauri/src/ipc.rs b/src-tauri/src/ipc.rs
+index 102cf4b550148c8a4ff634aa82ae0251cb1f2ea7..4de7adf2aef1b818ae35b593e12df65a2734e167 100644
+--- a/src-tauri/src/ipc.rs
++++ b/src-tauri/src/ipc.rs
+@@ -39,6 +39,7 @@ pub fn builder() -> tauri_specta::Builder<tauri::Wry> {
+             cmd::change_clash_core,
+             cmd::get_runtime_config,
+             cmd::get_proxy_view,
++            cmd::get_app_traffic,
+             cmd::get_runtime_yaml,
+             cmd::get_runtime_logs,
+             cmd::get_runtime_proxy_chain_config,
+diff --git a/src-tauri/src/utils/resolve/mod.rs b/src-tauri/src/utils/resolve/mod.rs
+index 00ec70222699d482a0002fa196c0428dc5c78a26..942a7f03edf59d5ee3bc397018376a1e730df70f 100644
+--- a/src-tauri/src/utils/resolve/mod.rs
++++ b/src-tauri/src/utils/resolve/mod.rs
+@@ -80,6 +80,8 @@ async fn resolve_setup() {
+         init_core_manager().await;
+     });
+ 
++    crate::core::app_traffic::start();
++
+     init_silent_updater();
+ 
+     let _ = futures::join!(
+diff --git a/src/assets/styles/layout.scss b/src/assets/styles/layout.scss
+index 6d077fde276811f84455e11e03a533d4cc7aff98..32894e774b6196b3fb8a4e848aa350029615ffce 100644
+--- a/src/assets/styles/layout.scss
++++ b/src/assets/styles/layout.scss
+@@ -12,10 +12,10 @@
+     overflow: hidden;
+ 
+     &__left {
+-      flex: 1 0 200px;
++      flex: 0 0 204px;
+       display: flex;
+       height: 100%;
+-      width: 100%;
++      width: 204px;
+       padding: 0 0 8px;
+       flex-direction: column;
+       align-self: stretch;
+@@ -25,7 +25,8 @@
+       -moz-user-select: none;
+       -ms-user-select: none;
+       overflow: hidden;
+-      border-right: 1px solid var(--divider-color);
++      border-right: none;
++      background-color: var(--background-color);
+ 
+       .the-logo {
+         position: relative;
+@@ -82,7 +83,9 @@
+     &__right {
+       position: relative;
+       flex: 1 1 100%;
++      min-width: 0;
+       height: 100%;
++      background-color: var(--background-color);
+ 
+       .the-bar {
+         height: 36px;
+@@ -265,7 +268,7 @@
+ .layout.layout--nav-collapsed {
+   --layout-nav-collapsed-width: 72px;
+   --layout-nav-item-size: 52px;
+-  --layout-nav-item-radius: 12px;
++  --layout-nav-item-radius: 18px;
+   --layout-nav-logo-size: 56px;
+ 
+   .layout-content {
+diff --git a/src/components/base/base-page.tsx b/src/components/base/base-page.tsx
+index 0ae588b6286a95e5ab07da1378530bcb086ce2af..99099d4e5149752c132ce066e9142883c666cc73 100644
+--- a/src/components/base/base-page.tsx
++++ b/src/components/base/base-page.tsx
+@@ -16,14 +16,12 @@ export const BasePage: React.FC<Props> = (props) => {
+   const { title, header, contentStyle, full, children } = props
+   const theme = useTheme()
+ 
+-  const isDark = theme.palette.mode === 'dark'
+-
+   return (
+     <BaseErrorBoundary>
+       <div className="base-page">
+         <header data-tauri-drag-region="true" style={{ userSelect: 'none' }}>
+           <Typography
+-            sx={{ fontSize: '20px', fontWeight: '700 ' }}
++            sx={{ fontSize: '24px', fontWeight: 600, letterSpacing: '-0.02em' }}
+             data-tauri-drag-region="true"
+           >
+             {title}
+@@ -34,11 +32,11 @@ export const BasePage: React.FC<Props> = (props) => {
+ 
+         <div
+           className={full ? 'base-container no-padding' : 'base-container'}
+-          style={{ backgroundColor: isDark ? '#1e1f27' : '#ffffff' }}
++          style={{ backgroundColor: theme.palette.background.default }}
+         >
+           <section
+             style={{
+-              backgroundColor: isDark ? '#1e1f27' : 'var(--background-color)',
++              backgroundColor: theme.palette.background.default,
+             }}
+           >
+             <div className="base-content" style={contentStyle}>
+diff --git a/src/components/home/app-traffic-card.tsx b/src/components/home/app-traffic-card.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..000facc5f2cbf1231e622a147114de822fbc17c3
+--- /dev/null
++++ b/src/components/home/app-traffic-card.tsx
+@@ -0,0 +1,750 @@
++import {
++  AppsRounded,
++  DownloadRounded,
++  InfoOutlined,
++  RefreshRounded,
++} from '@mui/icons-material'
++import {
++  Alert,
++  Box,
++  Button,
++  Chip,
++  IconButton,
++  LinearProgress,
++  MenuItem,
++  Select,
++  Table,
++  TableBody,
++  TableCell,
++  TableContainer,
++  TableHead,
++  TablePagination,
++  TableRow,
++  TextField,
++  ToggleButton,
++  ToggleButtonGroup,
++  Tooltip,
++  Typography,
++  alpha,
++  useTheme,
++} from '@mui/material'
++import { useMemo, useState } from 'react'
++import { useTranslation } from 'react-i18next'
++
++import { exportAppTraffic } from '@/services/app-traffic-export'
++import { getAppTraffic, patchClashConfig } from '@/services/cmds'
++import { mutate } from '@/services/mutate'
++import { useQuery } from '@/services/query-client'
++import { aggregateAppTraffic, formatAppBytes } from '@/utils/app-traffic'
++import type { AppTrafficFilter } from '@/utils/app-traffic'
++
++import { EnhancedCard } from './enhanced-card'
++
++const COPY = {
++  zh: {
++    title: '应用流量分析',
++    export: '导出 CSV',
++    refresh: '刷新应用统计',
++    today: '今天',
++    days7: '近 7 天',
++    days30: '近 30 天',
++    days90: '近 90 天',
++    proxy: '代理',
++    direct: '直连',
++    all: '全部',
++    total: '累计流量',
++    upload: '上传',
++    download: '下载',
++    apps: '已观测应用',
++    share: '占比',
++    app: '应用 / 可执行文件',
++    rate: '当前速率',
++    live: '连接',
++    search: '搜索应用或完整路径',
++    totalSort: '按总流量',
++    downloadSort: '按下载量',
++    uploadSort: '按上传量',
++    rateSort: '按当前速率',
++    collecting: '后台采集中',
++    waiting: '等待内核连接',
++    empty: '这个范围内还没有观测到应用流量。统计会从安装此版本后开始累计。',
++    noResults: '没有匹配的应用。',
++    sampling: '每秒采样 · 本地保留 90 天',
++    scope:
++      '只统计经过 Clash 的连接。短连接可能漏计；这里的流量与订阅计费量可能不同。',
++    process:
++      '开启进程识别可显示更多应用；重新建立的连接生效。若仍未生效，请检查订阅的全局扩展配置或脚本是否覆盖了 find-process-mode。',
++    enableProcess: '开启应用识别',
++    applying: '正在应用…',
++    unknown: '未识别应用',
++    noPath: '内核未返回可执行路径',
++    partial: '连接采样暂时中断，正在显示最后一次记录。',
++    storage: '历史记录暂时无法写入磁盘：',
++    error: '暂时无法读取应用统计，请确认运行的是包含后台统计功能的定制版本。',
++    trend: '每日流量',
++    trendEmpty: '累计后显示每日趋势',
++    unobserved: '无采样记录',
++    trendToday: '今天的累计流量',
++    coverage:
++      '内核累计量与应用采样量的差额，可能包含短连接、采集间隙及统计口径差异，无法可靠分配给具体应用。',
++    unallocated: '未分配差额（全部路由）',
++    note: '全部包含代理、直连及无法确定路由的已观测连接。占比以当前路由筛选的全部应用为分母，搜索不会改变占比。',
++    perPage: '每页应用',
++    updated: '最近采样',
++    started: '开始记录',
++  },
++  en: {
++    title: 'App traffic',
++    export: 'Export CSV',
++    refresh: 'Refresh app traffic',
++    today: 'Today',
++    days7: 'Last 7 days',
++    days30: 'Last 30 days',
++    days90: 'Last 90 days',
++    proxy: 'Proxy',
++    direct: 'Direct',
++    all: 'All',
++    total: 'Total traffic',
++    upload: 'Upload',
++    download: 'Download',
++    apps: 'Observed apps',
++    share: 'Share',
++    app: 'Application / executable',
++    rate: 'Current rate',
++    live: 'Connections',
++    search: 'Search app or full path',
++    totalSort: 'Total traffic',
++    downloadSort: 'Download',
++    uploadSort: 'Upload',
++    rateSort: 'Current rate',
++    collecting: 'Collecting in background',
++    waiting: 'Waiting for core',
++    empty:
++      'No app traffic observed in this range yet. Collection starts after installing this build.',
++    noResults: 'No matching applications.',
++    sampling: '1-second samples · 90 days on device',
++    scope:
++      'Only connections passing through Clash are counted. Short connections may be missed; these figures may differ from provider billing.',
++    process:
++      'Enable process lookup to identify more apps on new connections. If it remains disabled, check whether profile overrides or scripts replace find-process-mode.',
++    enableProcess: 'Enable app identification',
++    applying: 'Applying…',
++    unknown: 'Unidentified application',
++    noPath: 'The core did not return an executable path',
++    partial: 'Sampling is interrupted. Showing the last recorded values.',
++    storage: 'History could not be saved to disk: ',
++    error:
++      'App traffic is unavailable. This feature requires the matching custom backend.',
++    trend: 'Daily traffic',
++    trendEmpty: 'The daily trend appears after collection starts',
++    unobserved: 'No recorded samples',
++    trendToday: 'Total for today',
++    coverage:
++      'Difference between core totals and attributed samples. Short connections, gaps, and accounting differences cannot be reliably assigned to an application.',
++    unallocated: 'Unassigned difference (all routes)',
++    note: 'All includes proxy, direct and unclassified routes. Shares use all apps in the selected route; searching does not change the denominator.',
++    perPage: 'Apps per page',
++    updated: 'Last sample',
++    started: 'Recording since',
++  },
++}
++
++export const AppTrafficCard = () => {
++  const { i18n } = useTranslation()
++  const labels = COPY[i18n.language.startsWith('zh') ? 'zh' : 'en']
++  const theme = useTheme()
++  const [days, setDays] = useState(7)
++  const [route, setRoute] = useState<AppTrafficFilter>('proxy')
++  const [search, setSearch] = useState('')
++  const [sort, setSort] = useState('total')
++  const [page, setPage] = useState(0)
++  const [exporting, setExporting] = useState(false)
++  const [applying, setApplying] = useState(false)
++  const { data, error, isLoading, refetch } = useQuery({
++    queryKey: ['getAppTraffic', days],
++    queryFn: () => getAppTraffic(days),
++    refetchInterval: 2000,
++    retry: 1,
++  })
++  const collecting = !!data?.collecting && !error
++
++  const apps = useMemo(
++    () => aggregateAppTraffic(data?.rows ?? [], route),
++    [data?.rows, route],
++  )
++  const totals = useMemo(
++    () =>
++      apps.reduce(
++        (result, app) => ({
++          upload: result.upload + app.upload,
++          download: result.download + app.download,
++        }),
++        { upload: 0, download: 0 },
++      ),
++    [apps],
++  )
++  const allBytes = totals.upload + totals.download
++  const filteredApps = useMemo(() => {
++    const query = search.toLocaleLowerCase().trim()
++    return apps
++      .filter(
++        (app) =>
++          !query ||
++          `${app.name} ${app.path ?? ''}`.toLocaleLowerCase().includes(query),
++      )
++      .sort((a, b) => {
++        if (sort === 'upload') return b.upload - a.upload
++        if (sort === 'download') return b.download - a.download
++        if (sort === 'rate')
++          return b.uploadRate + b.downloadRate - a.uploadRate - a.downloadRate
++        return b.upload + b.download - a.upload - a.download
++      })
++  }, [apps, search, sort])
++  const pageCount = 8
++  const visiblePage = Math.min(
++    page,
++    Math.max(0, Math.ceil(filteredApps.length / pageCount) - 1),
++  )
++  const visibleApps = filteredApps.slice(
++    visiblePage * pageCount,
++    (visiblePage + 1) * pageCount,
++  )
++  const daily = useMemo(() => {
++    const measured = (data?.daily ?? []).map((day) => ({
++      date: day.date,
++      bytes:
++        route === 'proxy'
++          ? day.proxyUpload + day.proxyDownload
++          : route === 'direct'
++            ? day.directUpload + day.directDownload
++            : day.upload + day.download,
++    }))
++    if (!measured.length) return []
++    const values = new Map(measured.map((day) => [day.date, day.bytes]))
++    const start = Date.parse(`${measured[0].date}T00:00:00Z`)
++    const end = Date.parse(`${measured[measured.length - 1].date}T00:00:00Z`)
++    const result: { date: string; bytes: number | null }[] = []
++    for (
++      let date = start;
++      date <= end && result.length < 90;
++      date += 86_400_000
++    ) {
++      const key = new Date(date).toISOString().slice(0, 10)
++      result.push({ date: key, bytes: values.get(key) ?? null })
++    }
++    return result
++  }, [data?.daily, route])
++  const peak = Math.max(...daily.map((day) => day.bytes ?? 0), 0)
++  const maximum = Math.max(peak, 1)
++  const unallocated =
++    (data?.unattributedUpload ?? 0) + (data?.unattributedDownload ?? 0)
++
++  const handleExport = async () => {
++    setExporting(true)
++    try {
++      const exportedRows = collecting
++        ? filteredApps
++        : filteredApps.map((app) => ({
++            ...app,
++            uploadRate: 0,
++            downloadRate: 0,
++            activeConnections: 0,
++          }))
++      await mutate(() => exportAppTraffic(exportedRows, route, days), {
++        id: 'export-app-traffic',
++      })
++    } catch {
++      // The mutation boundary reports native save failures.
++    } finally {
++      setExporting(false)
++    }
++  }
++
++  const enableProcessLookup = async () => {
++    setApplying(true)
++    try {
++      await mutate(() => patchClashConfig({ 'find-process-mode': 'always' }), {
++        id: 'app-traffic-process-lookup',
++        revalidate: [['getRuntimeConfig'], ['getAppTraffic', days]],
++      })
++    } catch {
++      // The shared mutation boundary owns error notices.
++    } finally {
++      setApplying(false)
++    }
++  }
++
++  return (
++    <EnhancedCard
++      title={labels.title}
++      icon={<AppsRounded />}
++      action={
++        <Box sx={{ display: 'flex', gap: 0.5, alignItems: 'center' }}>
++          <Button
++            size="small"
++            startIcon={<DownloadRounded />}
++            disabled={!filteredApps.length || exporting}
++            onClick={handleExport}
++          >
++            {labels.export}
++          </Button>
++          <IconButton
++            size="small"
++            aria-label={labels.refresh}
++            onClick={() => void refetch()}
++          >
++            <RefreshRounded fontSize="small" />
++          </IconButton>
++        </Box>
++      }
++    >
++      <Box
++        sx={{
++          display: 'flex',
++          alignItems: 'center',
++          justifyContent: 'space-between',
++          gap: 1.5,
++          flexWrap: 'wrap',
++          mb: 2.5,
++        }}
++      >
++        <Box
++          sx={{
++            display: 'flex',
++            gap: 1,
++            alignItems: 'center',
++            flexWrap: 'wrap',
++          }}
++        >
++          <ToggleButtonGroup
++            size="small"
++            exclusive
++            value={route}
++            aria-label={labels.title}
++            onChange={(_event, value: AppTrafficFilter | null) => {
++              if (value) {
++                setRoute(value)
++                setPage(0)
++              }
++            }}
++          >
++            <ToggleButton value="proxy">{labels.proxy}</ToggleButton>
++            <ToggleButton value="direct">{labels.direct}</ToggleButton>
++            <ToggleButton value="all">{labels.all}</ToggleButton>
++          </ToggleButtonGroup>
++          <Select
++            size="small"
++            value={days}
++            inputProps={{ 'aria-label': labels.trend }}
++            onChange={(event) => {
++              setDays(Number(event.target.value))
++              setPage(0)
++            }}
++          >
++            <MenuItem value={1}>{labels.today}</MenuItem>
++            <MenuItem value={7}>{labels.days7}</MenuItem>
++            <MenuItem value={30}>{labels.days30}</MenuItem>
++            <MenuItem value={90}>{labels.days90}</MenuItem>
++          </Select>
++        </Box>
++        <Chip
++          size="small"
++          variant="outlined"
++          color={collecting ? 'success' : 'default'}
++          label={collecting ? labels.collecting : labels.waiting}
++        />
++      </Box>
++
++      {error && (
++        <Alert severity="warning" sx={{ mb: 2 }}>
++          {labels.error}
++        </Alert>
++      )}
++      {data?.storageError && (
++        <Alert severity="error" sx={{ mb: 2 }}>
++          {labels.storage}
++          {data.storageError}
++        </Alert>
++      )}
++      {data?.lastSampleAt && !data.collecting && (
++        <Alert severity="info" sx={{ mb: 2 }}>
++          {labels.partial}
++        </Alert>
++      )}
++      {isLoading && <LinearProgress aria-label={labels.title} sx={{ mb: 2 }} />}
++
++      <Box
++        sx={{
++          display: 'grid',
++          gridTemplateColumns: { xs: '1fr 1fr', sm: '1.3fr 1fr 1fr' },
++          gap: 1.5,
++          mb: 2.5,
++        }}
++      >
++        {[
++          {
++            title: `${labels[route]} · ${labels.total}`,
++            value: formatAppBytes(allBytes),
++            prominent: true,
++          },
++          {
++            title: labels.upload,
++            value: formatAppBytes(totals.upload),
++            prominent: false,
++          },
++          {
++            title: labels.download,
++            value: formatAppBytes(totals.download),
++            prominent: false,
++          },
++        ].map((metric) => (
++          <Box
++            key={metric.title}
++            sx={{
++              p: 2,
++              borderRadius: '22px',
++              bgcolor: alpha(
++                theme.palette.primary.main,
++                metric.prominent ? 0.1 : 0.045,
++              ),
++              gridColumn: {
++                xs: metric.prominent ? '1 / -1' : 'auto',
++                sm: 'auto',
++              },
++            }}
++          >
++            <Typography variant="body2" color="text.secondary">
++              {metric.title}
++            </Typography>
++            <Typography
++              sx={{
++                mt: 0.7,
++                fontSize: metric.prominent ? 28 : 24,
++                fontWeight: 650,
++                fontVariantNumeric: 'tabular-nums',
++                overflowWrap: 'anywhere',
++              }}
++            >
++              {metric.value}
++            </Typography>
++          </Box>
++        ))}
++      </Box>
++
++      <Box sx={{ mb: 2.5 }}>
++        <Box
++          sx={{
++            display: 'flex',
++            justifyContent: 'space-between',
++            gap: 1,
++            mb: 1,
++          }}
++        >
++          <Typography variant="body2" color="text.secondary">
++            {days === 1 ? labels.trendToday : labels.trend}
++          </Typography>
++          <Typography variant="caption" color="text.secondary">
++            {formatAppBytes(peak)}
++          </Typography>
++        </Box>
++        {daily.length > 0 ? (
++          <Box
++            role="img"
++            aria-label={`${labels.trend}: ${daily.map((day) => `${day.date} ${day.bytes === null ? labels.unobserved : formatAppBytes(day.bytes)}`).join('; ')}`}
++          >
++            <Box
++              sx={{
++                height: 78,
++                display: 'flex',
++                alignItems: 'end',
++                gap: days > 30 ? '2px' : '5px',
++              }}
++            >
++              {daily.map((day) => (
++                <Tooltip
++                  key={day.date}
++                  title={`${day.date} · ${day.bytes === null ? labels.unobserved : formatAppBytes(day.bytes)}`}
++                  arrow
++                >
++                  <Box
++                    sx={{
++                      flex: 1,
++                      maxWidth: days === 1 ? '100%' : undefined,
++                      height: Math.max(2, ((day.bytes ?? 0) / maximum) * 76),
++                      borderRadius: '5px 5px 2px 2px',
++                      bgcolor: alpha(
++                        theme.palette.primary.main,
++                        day.bytes === null ? 0.035 : day.bytes ? 0.7 : 0.1,
++                      ),
++                    }}
++                  />
++                </Tooltip>
++              ))}
++            </Box>
++            <Box
++              sx={{
++                display: 'flex',
++                justifyContent: 'space-between',
++                mt: 0.75,
++              }}
++            >
++              <Typography variant="caption" color="text.secondary">
++                {daily[0].date}
++              </Typography>
++              {daily.length > 1 && (
++                <Typography variant="caption" color="text.secondary">
++                  {daily[daily.length - 1].date}
++                </Typography>
++              )}
++            </Box>
++          </Box>
++        ) : (
++          <Typography variant="body2" color="text.secondary" sx={{ py: 2 }}>
++            {labels.trendEmpty}
++          </Typography>
++        )}
++      </Box>
++
++      <Box
++        sx={{
++          display: 'flex',
++          gap: 1,
++          justifyContent: 'space-between',
++          alignItems: 'center',
++          flexWrap: 'wrap',
++          mb: 1,
++        }}
++      >
++        <TextField
++          size="small"
++          placeholder={labels.search}
++          value={search}
++          slotProps={{ htmlInput: { 'aria-label': labels.search } }}
++          onChange={(event) => {
++            setSearch(event.target.value)
++            setPage(0)
++          }}
++          sx={{ flex: '1 1 220px' }}
++        />
++        <Select
++          size="small"
++          value={sort}
++          inputProps={{ 'aria-label': labels.totalSort }}
++          onChange={(event) => {
++            setSort(event.target.value)
++            setPage(0)
++          }}
++        >
++          <MenuItem value="total">{labels.totalSort}</MenuItem>
++          <MenuItem value="download">{labels.downloadSort}</MenuItem>
++          <MenuItem value="upload">{labels.uploadSort}</MenuItem>
++          <MenuItem value="rate">{labels.rateSort}</MenuItem>
++        </Select>
++      </Box>
++
++      <TableContainer>
++        <Table
++          size="small"
++          aria-label={labels.title}
++          sx={{
++            minWidth: 590,
++            '& td, & th': {
++              borderColor: alpha(theme.palette.text.primary, 0.07),
++              py: 1.5,
++              px: 1,
++            },
++            '& th': {
++              color: 'text.secondary',
++              whiteSpace: 'nowrap',
++              fontWeight: 500,
++            },
++          }}
++        >
++          <TableHead>
++            <TableRow>
++              <TableCell>{labels.app}</TableCell>
++              <TableCell align="right">{labels.download}</TableCell>
++              <TableCell align="right">{labels.upload}</TableCell>
++              <TableCell align="right">{labels.share}</TableCell>
++              <TableCell align="right">{labels.rate}</TableCell>
++              <TableCell align="right">{labels.live}</TableCell>
++            </TableRow>
++          </TableHead>
++          <TableBody>
++            {visibleApps.map((app) => {
++              const share = allBytes
++                ? ((app.upload + app.download) / allBytes) * 100
++                : 0
++              return (
++                <TableRow key={app.appId} hover>
++                  <TableCell sx={{ maxWidth: 245 }}>
++                    <Typography
++                      variant="body2"
++                      sx={{ fontWeight: 600, overflowWrap: 'anywhere' }}
++                    >
++                      {app.appId === 'unknown'
++                        ? labels.unknown
++                        : app.name || labels.unknown}
++                    </Typography>
++                    <Tooltip title={app.path || labels.noPath} arrow>
++                      <Typography
++                        variant="caption"
++                        color="text.secondary"
++                        sx={{
++                          display: 'block',
++                          overflow: 'hidden',
++                          textOverflow: 'ellipsis',
++                          whiteSpace: 'nowrap',
++                          maxWidth: 230,
++                        }}
++                      >
++                        {app.path || labels.noPath}
++                      </Typography>
++                    </Tooltip>
++                  </TableCell>
++                  <TableCell
++                    align="right"
++                    sx={{
++                      whiteSpace: 'nowrap',
++                      fontVariantNumeric: 'tabular-nums',
++                    }}
++                  >
++                    {formatAppBytes(app.download)}
++                  </TableCell>
++                  <TableCell
++                    align="right"
++                    sx={{
++                      whiteSpace: 'nowrap',
++                      fontVariantNumeric: 'tabular-nums',
++                    }}
++                  >
++                    {formatAppBytes(app.upload)}
++                  </TableCell>
++                  <TableCell
++                    align="right"
++                    sx={{ minWidth: 65, fontVariantNumeric: 'tabular-nums' }}
++                  >
++                    {share.toFixed(1)}%
++                    <LinearProgress
++                      variant="determinate"
++                      value={share}
++                      sx={{ mt: 0.5, height: 3, borderRadius: 2 }}
++                    />
++                  </TableCell>
++                  <TableCell
++                    align="right"
++                    sx={{
++                      whiteSpace: 'nowrap',
++                      fontVariantNumeric: 'tabular-nums',
++                    }}
++                  >
++                    {formatAppBytes(
++                      collecting ? app.uploadRate + app.downloadRate : 0,
++                    )}
++                    /s
++                  </TableCell>
++                  <TableCell align="right">
++                    {collecting ? app.activeConnections : '—'}
++                  </TableCell>
++                </TableRow>
++              )
++            })}
++            {!visibleApps.length && !isLoading && (
++              <TableRow>
++                <TableCell colSpan={6}>
++                  <Typography
++                    color="text.secondary"
++                    variant="body2"
++                    sx={{ textAlign: 'center', py: 3 }}
++                  >
++                    {search ? labels.noResults : labels.empty}
++                  </Typography>
++                </TableCell>
++              </TableRow>
++            )}
++          </TableBody>
++        </Table>
++      </TableContainer>
++      {filteredApps.length > pageCount && (
++        <TablePagination
++          component="div"
++          count={filteredApps.length}
++          page={visiblePage}
++          rowsPerPage={pageCount}
++          rowsPerPageOptions={[]}
++          labelRowsPerPage={labels.perPage}
++          onPageChange={(_event, nextPage) => setPage(nextPage)}
++        />
++      )}
++
++      <Box sx={{ mt: 2, display: 'flex', flexDirection: 'column', gap: 0.7 }}>
++        <Box
++          sx={{
++            display: 'flex',
++            gap: 1.5,
++            justifyContent: 'space-between',
++            flexWrap: 'wrap',
++          }}
++        >
++          <Typography variant="caption" color="text.secondary">
++            {labels.apps}: {apps.length} · {labels.sampling}
++          </Typography>
++          {data?.firstAt && (
++            <Typography variant="caption" color="text.secondary">
++              {labels.started}: {new Date(data.firstAt).toLocaleDateString()}
++            </Typography>
++          )}
++          {data?.lastSampleAt && (
++            <Typography variant="caption" color="text.secondary">
++              {labels.updated}:{' '}
++              {new Date(data.lastSampleAt).toLocaleTimeString()}
++            </Typography>
++          )}
++        </Box>
++        <Typography variant="caption" color="text.secondary">
++          {labels.scope}
++        </Typography>
++        {unallocated > 0 && (
++          <Tooltip title={labels.coverage} arrow>
++            <Typography
++              variant="caption"
++              color="text.secondary"
++              sx={{
++                display: 'inline-flex',
++                alignItems: 'center',
++                gap: 0.5,
++                alignSelf: 'flex-start',
++              }}
++            >
++              <InfoOutlined sx={{ fontSize: 14 }} />
++              {labels.unallocated}: {formatAppBytes(unallocated)}
++            </Typography>
++          </Tooltip>
++        )}
++        {route === 'all' && (
++          <Typography variant="caption" color="text.secondary">
++            {labels.note}
++          </Typography>
++        )}
++        {data && data.processMode !== 'always' && (
++          <Alert
++            severity="info"
++            sx={{ mt: 1, borderRadius: '16px' }}
++            action={
++              <Button
++                color="inherit"
++                size="small"
++                disabled={applying}
++                onClick={enableProcessLookup}
++              >
++                {applying ? labels.applying : labels.enableProcess}
++              </Button>
++            }
++          >
++            {labels.process}
++          </Alert>
++        )}
++      </Box>
++    </EnhancedCard>
++  )
++}
+diff --git a/src/components/home/clash-mode-card.tsx b/src/components/home/clash-mode-card.tsx
+index bbd94294950f7c5bbb24a4344e3e5a0187d5454a..960d817194e542a838300dd4c51060389e430cc4 100644
+--- a/src/components/home/clash-mode-card.tsx
++++ b/src/components/home/clash-mode-card.tsx
+@@ -3,7 +3,7 @@ import {
+   LanguageRounded,
+   MultipleStopRounded,
+ } from '@mui/icons-material'
+-import { Box, Paper, Stack, Typography } from '@mui/material'
++import { Box, Button, Stack, Typography } from '@mui/material'
+ import { useLockFn } from 'ahooks'
+ import { type ReactNode, useState } from 'react'
+ import { useTranslation } from 'react-i18next'
+@@ -110,51 +110,30 @@ export const ClashModeCard = () => {
+   })
+ 
+   const buttonStyles = (mode: ClashMode) => ({
+-    cursor: 'pointer',
+-    px: 2,
+-    py: 1.2,
++    px: 1.5,
++    py: 1.5,
+     display: 'flex',
++    flexDirection: 'column',
++    flex: 1,
++    minWidth: 0,
++    minHeight: 80,
+     alignItems: 'center',
+     justifyContent: 'center',
+-    gap: 1,
+-    bgcolor: mode === currentMode ? 'primary.main' : 'background.paper',
+-    color: mode === currentMode ? 'primary.contrastText' : 'text.primary',
+-    borderRadius: 1.5,
+-    transition: 'all 0.2s ease-in-out',
+-    position: 'relative',
+-    overflow: 'visible',
++    gap: 0.75,
++    bgcolor: mode === currentMode ? 'primary.main' : 'action.hover',
++    color: mode === currentMode ? 'primary.contrastText' : 'text.secondary',
++    borderRadius: '24px',
++    transition: 'background-color 0.2s ease, color 0.2s ease',
+     '&:hover': {
+-      transform: 'translateY(-1px)',
+-      boxShadow: 1,
++      bgcolor: mode === currentMode ? 'primary.main' : 'action.selected',
+     },
+-    '&:active': {
+-      transform: 'translateY(1px)',
+-    },
+-    '&::after':
+-      mode === currentMode
+-        ? {
+-            content: '""',
+-            position: 'absolute',
+-            bottom: -16,
+-            left: '50%',
+-            width: 2,
+-            height: 16,
+-            bgcolor: 'primary.main',
+-            transform: 'translateX(-50%)',
+-          }
+-        : {},
+   })
+ 
+   const descriptionStyles = {
+-    width: '95%',
++    width: '100%',
+     textAlign: 'center',
+     color: 'text.secondary',
+-    p: 0.8,
+-    borderRadius: 1,
+-    borderColor: 'primary.main',
+-    borderWidth: 1,
+-    borderStyle: 'solid',
+-    backgroundColor: 'background.paper',
++    py: 0.5,
+     wordBreak: 'break-word',
+     hyphens: 'auto',
+   }
+@@ -162,6 +141,8 @@ export const ClashModeCard = () => {
+   return (
+     <Box sx={{ display: 'flex', flexDirection: 'column', width: '100%' }}>
+       <Stack
++        role="group"
++        aria-label={t('home.page.cards.proxyMode')}
+         direction="row"
+         spacing={1}
+         sx={{
+@@ -173,15 +154,16 @@ export const ClashModeCard = () => {
+         }}
+       >
+         {CLASH_MODES.map((mode) => (
+-          <Paper
++          <Button
+             key={mode}
+-            elevation={mode === currentMode ? 2 : 0}
++            aria-pressed={mode === currentMode}
+             onClick={() => onChangeMode(mode)}
+             sx={buttonStyles(mode)}
+           >
+             {MODE_ICONS[mode]}
+             <Typography
+               variant="body2"
++              component="span"
+               sx={{
+                 textTransform: 'capitalize',
+                 fontWeight: mode === currentMode ? 600 : 400,
+@@ -189,7 +171,7 @@ export const ClashModeCard = () => {
+             >
+               {t(MODE_META[mode].label)}
+             </Typography>
+-          </Paper>
++          </Button>
+         ))}
+       </Stack>
+ 
+diff --git a/src/components/home/enhanced-card.tsx b/src/components/home/enhanced-card.tsx
+index c5e8c2e14988bc3357e0368c8f4a85480c6ab84b..7551f3643e766719ee457cba475f130264a1f2f1 100644
+--- a/src/components/home/enhanced-card.tsx
++++ b/src/components/home/enhanced-card.tsx
+@@ -27,8 +27,6 @@ export const EnhancedCard = forwardRef<HTMLElement, EnhancedCardProps>(
+     ref,
+   ) => {
+     const theme = useTheme()
+-    const isDark = theme.palette.mode === 'dark'
+-
+     // 统一的标题截断样式
+     const titleTruncateStyle = {
+       minWidth: 0,
+@@ -45,20 +43,20 @@ export const EnhancedCard = forwardRef<HTMLElement, EnhancedCardProps>(
+           height: '100%',
+           display: 'flex',
+           flexDirection: 'column',
+-          borderRadius: 2,
+-          backgroundColor: isDark ? '#282a36' : '#ffffff',
++          minWidth: 0,
++          borderRadius: '28px',
++          backgroundColor: 'background.paper',
+         }}
+         ref={ref}
+       >
+         <Box
+           sx={{
+-            px: 2,
+-            py: 1,
++            px: 2.5,
++            pt: 2.5,
++            pb: 1,
+             display: 'flex',
+             alignItems: 'center',
+             justifyContent: 'space-between',
+-            borderBottom: 1,
+-            borderColor: 'divider',
+           }}
+         >
+           <Box
+@@ -75,9 +73,9 @@ export const EnhancedCard = forwardRef<HTMLElement, EnhancedCardProps>(
+                 display: 'flex',
+                 alignItems: 'center',
+                 justifyContent: 'center',
+-                borderRadius: 1.5,
+-                width: 38,
+-                height: 38,
++                borderRadius: '14px',
++                width: 36,
++                height: 36,
+                 mr: 1.5,
+                 flexShrink: 0,
+                 backgroundColor: alpha(theme.palette[iconColor].main, 0.12),
+@@ -93,7 +91,7 @@ export const EnhancedCard = forwardRef<HTMLElement, EnhancedCardProps>(
+                   sx={{
+                     ...titleTruncateStyle,
+                     fontWeight: 'medium',
+-                    fontSize: 18,
++                    fontSize: 17,
+                   }}
+                   title={title}
+                 >
+@@ -111,7 +109,8 @@ export const EnhancedCard = forwardRef<HTMLElement, EnhancedCardProps>(
+             flex: 1,
+             display: 'flex',
+             flexDirection: 'column',
+-            p: noContentPadding ? 0 : 2,
++            minWidth: 0,
++            p: noContentPadding ? 0 : 2.5,
+             ...(minHeight && { minHeight }),
+           }}
+         >
+diff --git a/src/components/home/ip-info-card.tsx b/src/components/home/ip-info-card.tsx
+deleted file mode 100644
+index 6df77a1fae4efb2ab62169c230db69898a8fc208..0000000000000000000000000000000000000000
+--- a/src/components/home/ip-info-card.tsx
++++ /dev/null
+@@ -1,431 +0,0 @@
+-import {
+-  LocationOnOutlined,
+-  RefreshOutlined,
+-  VisibilityOffOutlined,
+-  VisibilityOutlined,
+-} from '@mui/icons-material'
+-import {
+-  Box,
+-  Button,
+-  FormControlLabel,
+-  IconButton,
+-  Skeleton,
+-  Switch,
+-  Typography,
+-} from '@mui/material'
+-import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
+-import { useEffect } from 'foxact/use-abortable-effect'
+-import { useIntersection } from 'foxact/use-intersection'
+-import { useLocalStorage } from 'foxact/use-local-storage'
+-import type { XOR } from 'foxts/ts-xor'
+-import {
+-  forwardRef,
+-  memo,
+-  useCallback,
+-  useEffectEvent,
+-  useMemo,
+-  useState,
+-} from 'react'
+-import { useTranslation } from 'react-i18next'
+-
+-import { getIpInfo } from '@/services/api'
+-import { useQuery } from '@/services/query-client'
+-import getSystem from '@/utils/get-system'
+-
+-import { EnhancedCard } from './enhanced-card'
+-
+-const IP_REFRESH_SECONDS = 300
+-const COUNTDOWN_TICK_INTERVAL = 5_000
+-const IP_INFO_CACHE_KEY = 'cv_ip_info_cache'
+-
+-const InfoItem = memo(({ label, value }: { label: string; value?: string }) => (
+-  <Box sx={{ mb: 0.7, display: 'flex', alignItems: 'flex-start' }}>
+-    <Typography
+-      variant="body2"
+-      color="text.secondary"
+-      sx={{ minwidth: 60, mr: 0.5, flexShrink: 0, textAlign: 'right' }}
+-    >
+-      {label}:
+-    </Typography>
+-    <Typography
+-      variant="body2"
+-      sx={{
+-        ml: 0.5,
+-        overflow: 'hidden',
+-        textOverflow: 'ellipsis',
+-        wordBreak: 'break-word',
+-        whiteSpace: 'normal',
+-        flexGrow: 1,
+-      }}
+-    >
+-      {value || 'Unknown'}
+-    </Typography>
+-  </Box>
+-))
+-
+-const getCountryFlag = (countryCode: string | undefined) => {
+-  if (!countryCode) return ''
+-  const codePoints = countryCode
+-    .toUpperCase()
+-    .split('')
+-    .map((char) => 127397 + char.charCodeAt(0))
+-  return String.fromCodePoint(...codePoints)
+-}
+-
+-type CountDownState = XOR<
+-  {
+-    type: 'countdown'
+-    remainingSeconds: number
+-  },
+-  {
+-    type: 'revalidating'
+-  }
+->
+-
+-const IPInfoCardContainer = forwardRef<HTMLElement, React.PropsWithChildren>(
+-  ({ children }, ref) => {
+-    const { t } = useTranslation()
+-    const { refetch: mutate } = useIPInfo()
+-
+-    return (
+-      <EnhancedCard
+-        title={t('home.components.ipInfo.title')}
+-        icon={<LocationOnOutlined />}
+-        iconColor="info"
+-        ref={ref}
+-        action={
+-          <IconButton size="small" onClick={() => mutate()}>
+-            <RefreshOutlined />
+-          </IconButton>
+-        }
+-      >
+-        {children}
+-      </EnhancedCard>
+-    )
+-  },
+-)
+-
+-export const IpInfoCard = () => {
+-  const { t } = useTranslation()
+-  const [showIp, setShowIp] = useState(false)
+-  const [autoRefresh, setAutoRefresh] = useLocalStorage(
+-    'ip-info-auto-refresh',
+-    true,
+-  )
+-  const appWindow = useMemo(() => getCurrentWebviewWindow(), [])
+-
+-  // Once intersected, the card stays eligible for refresh until unmount.
+-  const [containerRef, hasIntersected, _resetIntersected] = useIntersection({
+-    rootMargin: '0px',
+-  })
+-
+-  const [countdown, setCountdown] = useState<CountDownState>({
+-    type: 'countdown',
+-    remainingSeconds: IP_REFRESH_SECONDS,
+-  })
+-
+-  const { data: ipInfo, error, isLoading, refetch: mutate } = useIPInfo()
+-
+-  const onCountdownTick = useEffectEvent(async () => {
+-    const now = Date.now()
+-    const ts = ipInfo?.lastFetchTs
+-    if (!ts) {
+-      return
+-    }
+-
+-    const elapsed = Math.floor((now - ts) / 1000)
+-    const remaining = IP_REFRESH_SECONDS - elapsed
+-
+-    if (remaining <= 0) {
+-      if (
+-        hasIntersected &&
+-        navigator.onLine &&
+-        countdown.type !== 'revalidating' &&
+-        (await appWindow.isVisible())
+-      ) {
+-        setCountdown({ type: 'revalidating' })
+-        try {
+-          await mutate()
+-        } finally {
+-          setCountdown({
+-            type: 'countdown',
+-            remainingSeconds: IP_REFRESH_SECONDS,
+-          })
+-        }
+-      } else {
+-        // Keep the expired state so the next eligible tick refreshes immediately.
+-      }
+-    } else {
+-      setCountdown({
+-        type: 'countdown',
+-        remainingSeconds: remaining,
+-      })
+-    }
+-  })
+-
+-  useEffect(() => {
+-    if (!autoRefresh) return
+-
+-    let timer: number | null = null
+-
+-    // Prefer DOM intersection state; Tauri visibility is unreliable on some platforms.
+-    if (hasIntersected) {
+-      console.debug(
+-        'IP info card has entered the viewport, starting the countdown interval.',
+-      )
+-      timer = window.setInterval(onCountdownTick, COUNTDOWN_TICK_INTERVAL)
+-    } else {
+-      console.debug(
+-        'IP info card has not yet entered the viewport, no counting down.',
+-      )
+-    }
+-
+-    document.addEventListener('visibilitychange', onVisibilityChange)
+-    // Best-effort power saving; see https://github.com/tauri-apps/tauri/issues/10592.
+-    function onVisibilityChange() {
+-      if (document.hidden) {
+-        console.debug('Document hidden, pause the interval')
+-        if (timer != null) {
+-          clearInterval(timer)
+-          timer = null
+-        }
+-      } else if (hasIntersected) {
+-        console.debug('Document visible, resume the interval')
+-        if (timer == null) {
+-          timer = window.setInterval(onCountdownTick, COUNTDOWN_TICK_INTERVAL)
+-        }
+-      } else {
+-        console.debug(
+-          'Document visible, but IP info card has never entered the viewport, not even once, not starting the interval.',
+-        )
+-      }
+-    }
+-
+-    return () => {
+-      if (timer != null) clearInterval(timer)
+-      document.removeEventListener('visibilitychange', onVisibilityChange)
+-    }
+-  }, [autoRefresh, hasIntersected])
+-
+-  const toggleShowIp = useCallback(() => {
+-    setShowIp((prev) => !prev)
+-  }, [])
+-
+-  let mainElement: React.ReactElement
+-
+-  switch (true) {
+-    case isLoading:
+-      mainElement = (
+-        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+-          <Skeleton variant="text" width="60%" height={30} />
+-          <Skeleton variant="text" width="80%" height={24} />
+-          <Skeleton variant="text" width="70%" height={24} />
+-          <Skeleton variant="text" width="50%" height={24} />
+-        </Box>
+-      )
+-      break
+-    case !!error:
+-      mainElement = (
+-        <Box
+-          sx={{
+-            display: 'flex',
+-            flexDirection: 'column',
+-            alignItems: 'center',
+-            justifyContent: 'center',
+-            height: '100%',
+-            color: 'error.main',
+-          }}
+-        >
+-          <Typography variant="body1" color="error">
+-            {error instanceof Error
+-              ? error.message
+-              : t('home.components.ipInfo.errors.load')}
+-          </Typography>
+-          <Button onClick={() => mutate()} sx={{ mt: 2 }}>
+-            {t('shared.actions.retry')}
+-          </Button>
+-        </Box>
+-      )
+-      break
+-    default: // Normal render
+-      mainElement = (
+-        <Box sx={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
+-          <Box
+-            sx={{
+-              display: 'flex',
+-              flexDirection: 'row',
+-              flex: 1,
+-              overflow: 'hidden',
+-            }}
+-          >
+-            <Box sx={{ width: '40%', overflow: 'hidden' }}>
+-              <Box
+-                sx={{
+-                  display: 'flex',
+-                  alignItems: 'center',
+-                  mb: 1,
+-                  overflow: 'hidden',
+-                }}
+-              >
+-                <Box
+-                  component="span"
+-                  sx={{
+-                    fontSize: '1.5rem',
+-                    mr: 1,
+-                    display: 'inline-block',
+-                    width: 28,
+-                    textAlign: 'center',
+-                    flexShrink: 0,
+-                    fontFamily:
+-                      getSystem() === 'windows'
+-                        ? '"twemoji mozilla", sans-serif'
+-                        : 'sans-serif',
+-                  }}
+-                >
+-                  {getCountryFlag(ipInfo?.country_code)}
+-                </Box>
+-                <Typography
+-                  variant="subtitle1"
+-                  sx={{
+-                    fontWeight: 'medium',
+-                    overflow: 'hidden',
+-                    textOverflow: 'ellipsis',
+-                    whiteSpace: 'nowrap',
+-                    maxWidth: '100%',
+-                  }}
+-                >
+-                  {ipInfo?.country ||
+-                    t('home.components.ipInfo.labels.unknown')}
+-                </Typography>
+-              </Box>
+-
+-              <Box sx={{ display: 'flex', alignItems: 'center', mb: 1 }}>
+-                <Typography
+-                  variant="body2"
+-                  color="text.secondary"
+-                  sx={{ flexShrink: 0 }}
+-                >
+-                  {t('home.components.ipInfo.labels.ip')}:
+-                </Typography>
+-                <Box
+-                  sx={{
+-                    display: 'flex',
+-                    alignItems: 'center',
+-                    ml: 1,
+-                    overflow: 'hidden',
+-                    maxWidth: 'calc(100% - 30px)',
+-                  }}
+-                >
+-                  <Typography
+-                    variant="body2"
+-                    sx={{
+-                      fontFamily: 'monospace',
+-                      fontSize: '0.75rem',
+-                      overflow: 'hidden',
+-                      textOverflow: 'ellipsis',
+-                      wordBreak: 'break-all',
+-                    }}
+-                  >
+-                    {showIp ? ipInfo?.ip : '••••••••••'}
+-                  </Typography>
+-                  <IconButton size="small" onClick={toggleShowIp}>
+-                    {showIp ? (
+-                      <VisibilityOffOutlined fontSize="small" />
+-                    ) : (
+-                      <VisibilityOutlined fontSize="small" />
+-                    )}
+-                  </IconButton>
+-                </Box>
+-              </Box>
+-
+-              <InfoItem
+-                label={t('home.components.ipInfo.labels.asn')}
+-                value={ipInfo?.asn ? `AS${ipInfo.asn}` : 'N/A'}
+-              />
+-            </Box>
+-
+-            <Box sx={{ width: '60%', overflow: 'auto' }}>
+-              <InfoItem
+-                label={t('home.components.ipInfo.labels.isp')}
+-                value={ipInfo?.organization}
+-              />
+-              <InfoItem
+-                label={t('home.components.ipInfo.labels.org')}
+-                value={ipInfo?.asn_organization}
+-              />
+-              <InfoItem
+-                label={t('home.components.ipInfo.labels.location')}
+-                value={[ipInfo?.city, ipInfo?.region]
+-                  .filter(Boolean)
+-                  .join(', ')}
+-              />
+-              <InfoItem
+-                label={t('home.components.ipInfo.labels.timezone')}
+-                value={ipInfo?.timezone}
+-              />
+-            </Box>
+-          </Box>
+-
+-          <Box
+-            sx={{
+-              mt: 'auto',
+-              pt: 0.5,
+-              borderTop: 1,
+-              borderColor: 'divider',
+-              display: 'flex',
+-              justifyContent: 'space-between',
+-              alignItems: 'center',
+-              opacity: 0.7,
+-              fontSize: '0.7rem',
+-            }}
+-          >
+-            <FormControlLabel
+-              sx={{ m: 0 }}
+-              control={
+-                <Switch
+-                  size="small"
+-                  checked={autoRefresh}
+-                  onChange={(_, checked) => setAutoRefresh(checked)}
+-                />
+-              }
+-              label={
+-                <Typography variant="caption">
+-                  {t('home.components.ipInfo.labels.autoRefresh')}
+-                  {autoRefresh &&
+-                    (countdown.type === 'countdown'
+-                      ? `: ${countdown.remainingSeconds}s`
+-                      : '...')}
+-                </Typography>
+-              }
+-            />
+-            <Typography
+-              variant="caption"
+-              sx={{
+-                textOverflow: 'ellipsis',
+-                overflow: 'hidden',
+-                whiteSpace: 'nowrap',
+-              }}
+-            >
+-              {`${ipInfo?.country_code ?? 'N/A'}, ${ipInfo?.longitude?.toFixed(2) ?? 'N/A'}, ${ipInfo?.latitude?.toFixed(2) ?? 'N/A'}`}
+-            </Typography>
+-          </Box>
+-        </Box>
+-      )
+-  }
+-
+-  return (
+-    <IPInfoCardContainer ref={containerRef}>{mainElement}</IPInfoCardContainer>
+-  )
+-}
+-
+-function useIPInfo() {
+-  return useQuery({
+-    queryKey: [IP_INFO_CACHE_KEY],
+-    queryFn: getIpInfo,
+-    staleTime: Infinity,
+-    refetchOnWindowFocus: false,
+-    refetchOnReconnect: false,
+-    retry: 1,
+-    retryDelay: 30_000,
+-  })
+-}
+diff --git a/src/components/home/outbound-status-card.tsx b/src/components/home/outbound-status-card.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..d00f60f363170529814cc23f923ceae5d92f3d9e
+--- /dev/null
++++ b/src/components/home/outbound-status-card.tsx
+@@ -0,0 +1,635 @@
++import {
++  AccessTimeRounded,
++  DnsRounded,
++  PauseRounded,
++  PlayArrowRounded,
++  RefreshRounded,
++  ShieldOutlined,
++  VisibilityOffRounded,
++  VisibilityRounded,
++} from '@mui/icons-material'
++import {
++  Box,
++  Button,
++  ButtonBase,
++  Chip,
++  CircularProgress,
++  IconButton,
++  Switch,
++  Tooltip,
++  Typography,
++  alpha,
++  useTheme,
++} from '@mui/material'
++import { useLocalStorage } from 'foxact/use-local-storage'
++import { useState } from 'react'
++import { useTranslation } from 'react-i18next'
++
++import { useIpReputation } from '@/hooks/use-ip-reputation'
++import { useSystemProxyState } from '@/hooks/use-system-proxy-state'
++import { useAppUptime, useSystemState } from '@/hooks/use-system-state'
++import { useVerge } from '@/hooks/use-verge'
++import { getIpInfo } from '@/services/api'
++import { showNotice } from '@/services/notice-service'
++import { useQuery } from '@/services/query-client'
++
++const labels = {
++  zh: {
++    title: '连接状态',
++    syncing: '同步状态中',
++    changing: '正在切换',
++    active: '接管已启用',
++    ready: '内核就绪',
++    stopped: '内核已停止',
++    outbound: '检测请求出口',
++    lastExit: '上次检测出口',
++    notChecked: '尚未获取',
++    showIp: '显示 IP',
++    hideIp: '隐藏 IP',
++    refresh: '重新检测出口',
++    autoRefresh: '自动刷新（5 分钟）',
++    systemProxy: '系统代理',
++    enableSystem: '开启系统代理',
++    disableSystem: '关闭系统代理',
++    systemHint: '只控制系统代理；TUN 由下方开关控制。',
++    tun: 'TUN 接管',
++    tunUnavailable: 'TUN 需要可用的服务模式或管理员权限。',
++    on: '已开启',
++    off: '已关闭',
++    uptime: '客户端已运行',
++    organization: 'ASN / 组织',
++    unknown: '未知',
++    routeHint: '按当前规则检测；不同应用可能使用不同出口。切换节点后可刷新。',
++    ipFailed: '出口检测失败，请重试。',
++    staleIp: '刷新失败，当前显示上次检测结果。',
++    ipSource: '出口来源',
++    typeUnchecked: 'IP 类型未检测',
++    reputationUnchecked: '信誉未检测',
++    reputationUnknown: '信誉未知',
++    reputationNone: '未匹配 VPN / 代理 / Tor 标记',
++    score: '来源评分',
++    scoreHint: 'IPQuery 的 0–100 策略评分，不是风险概率，也不代表网络速度。',
++    check: '检测 IP 信誉',
++    recheck: '重新检测信誉',
++    checking: '检测中',
++    consent: '点击将此出口 IP 提交至 IPQuery 查询，结果在本机缓存 3 天。',
++    reputationHint: '类型和信誉由数据来源提供，不代表网速或服务可用性。',
++    reputationFailed: '查询失败，信誉未知；可稍后重试。',
++    checkedAt: '检测于',
++    networkTypes: {
++      hosting: '机房',
++      mobile: '移动网络',
++      unclassified: '其他 / 未分类网络',
++      unknown: 'IP 类型未知',
++    },
++  },
++  en: {
++    title: 'Connection status',
++    syncing: 'Syncing status',
++    changing: 'Applying changes',
++    active: 'Network capture enabled',
++    ready: 'Core ready',
++    stopped: 'Core stopped',
++    outbound: 'Observed exit for the check',
++    lastExit: 'Last observed exit',
++    notChecked: 'Not checked',
++    showIp: 'Show IP',
++    hideIp: 'Hide IP',
++    refresh: 'Check the exit again',
++    autoRefresh: 'Refresh every 5 min',
++    systemProxy: 'System proxy',
++    enableSystem: 'Enable system proxy',
++    disableSystem: 'Disable system proxy',
++    systemHint: 'Controls the system proxy only. TUN has its own switch below.',
++    tun: 'TUN capture',
++    tunUnavailable:
++      'TUN needs an available service or administrator privileges.',
++    on: 'Enabled',
++    off: 'Disabled',
++    uptime: 'Client uptime',
++    organization: 'ASN / organization',
++    unknown: 'Unknown',
++    routeHint:
++      'Checks follow the current rules. Apps may use other exits; refresh after changing nodes.',
++    ipFailed: 'Could not check the exit. Please retry.',
++    staleIp: 'Refresh failed. Showing the last successful check.',
++    ipSource: 'Exit source',
++    typeUnchecked: 'IP type not checked',
++    reputationUnchecked: 'Reputation not checked',
++    reputationUnknown: 'Reputation unknown',
++    reputationNone: 'No VPN / proxy / Tor match',
++    score: 'Source score',
++    scoreHint:
++      'IPQuery policy score from 0 to 100; not a risk probability or a speed measurement.',
++    check: 'Check IP reputation',
++    recheck: 'Check reputation again',
++    checking: 'Checking',
++    consent:
++      'Clicking submits this exit IP to IPQuery. Results are cached locally for 3 days.',
++    reputationHint:
++      'Source classifications do not measure speed or service availability.',
++    reputationFailed: 'Lookup failed; reputation is unknown. Try again later.',
++    checkedAt: 'Checked',
++    networkTypes: {
++      hosting: 'Data center',
++      mobile: 'Mobile network',
++      unclassified: 'Other / unclassified network',
++      unknown: 'IP type unknown',
++    },
++  },
++}
++
++const flowerPath =
++  Array.from({ length: 108 }, (_, index) => {
++    const angle = (index / 108) * Math.PI * 2
++    const radius = 49 + 5 * Math.cos(angle * 9)
++    return `${index ? 'L' : 'M'}${(60 + radius * Math.cos(angle)).toFixed(2)},${(60 + radius * Math.sin(angle)).toFixed(2)}`
++  }).join(' ') + 'Z'
++
++const formatUptime = (milliseconds: number) => {
++  const seconds = Math.max(0, Math.floor(milliseconds / 1000))
++  return [
++    Math.floor(seconds / 3600),
++    Math.floor((seconds % 3600) / 60),
++    seconds % 60,
++  ]
++    .map((part) => String(part).padStart(2, '0'))
++    .join(':')
++}
++
++export const OutboundStatusCard = () => {
++  const theme = useTheme()
++  const { i18n } = useTranslation()
++  const text = labels[i18n.language.startsWith('zh') ? 'zh' : 'en']
++  const { runState, isLoading, isTunModeAvailable } = useSystemState()
++  const { indicator: systemProxy, toggleSystemProxy } = useSystemProxyState()
++  const { verge, patchVerge } = useVerge()
++  const uptime = useAppUptime()
++  const [showIp, setShowIp] = useLocalStorage('outbound-status-show-ip', false)
++  const [autoRefresh, setAutoRefresh] = useLocalStorage(
++    'ip-info-auto-refresh',
++    true,
++  )
++  const [systemPending, setSystemPending] = useState(false)
++  const [tunPending, setTunPending] = useState(false)
++  const running = !isLoading && runState.mode !== 'NotRunning'
++  const tun = Boolean(verge?.enable_tun_mode && isTunModeAvailable)
++  const captured = running && (systemProxy || tun)
++  const ipQuery = useQuery({
++    queryKey: ['cv_ip_info_cache'],
++    queryFn: getIpInfo,
++    enabled: running,
++    staleTime: 300_000,
++    refetchInterval: autoRefresh ? 300_000 : false,
++    refetchOnWindowFocus: false,
++    refetchOnReconnect: false,
++    retry: false,
++  })
++  const ipInfo = running ? ipQuery.data : undefined
++  const { reputation, isChecking, failed, check } = useIpReputation(ipInfo?.ip)
++
++  const status = isLoading
++    ? text.syncing
++    : runState.opInFlight
++      ? text.changing
++      : captured
++        ? text.active
++        : running
++          ? text.ready
++          : text.stopped
++  const systemAction = systemProxy ? text.disableSystem : text.enableSystem
++  const color = captured
++    ? theme.palette.success.main
++    : theme.palette.text.secondary
++  const flags = reputation
++    ? [
++        reputation.isVpn ? 'VPN' : null,
++        reputation.isProxy ? 'Proxy' : null,
++        reputation.isTor ? 'Tor' : null,
++      ].filter(Boolean)
++    : []
++  const hasNoFlag =
++    reputation &&
++    [reputation.isVpn, reputation.isProxy, reputation.isTor].every(
++      (flag) => flag === false,
++    )
++  const reputationLabel = flags.length
++    ? flags.join(' / ')
++    : hasNoFlag
++      ? text.reputationNone
++      : reputation || failed
++        ? text.reputationUnknown
++        : text.reputationUnchecked
++  const ipSource = ipInfo?.source ? new URL(ipInfo.source).hostname : null
++  const dateText = (value: number) =>
++    new Date(value).toLocaleString(i18n.language)
++
++  const toggleSystem = async () => {
++    setSystemPending(true)
++    try {
++      await toggleSystemProxy(!systemProxy)
++    } catch (error) {
++      showNotice.error(error)
++    } finally {
++      setSystemPending(false)
++    }
++  }
++
++  const toggleTun = async (enabled: boolean) => {
++    setTunPending(true)
++    try {
++      await patchVerge({ enable_tun_mode: enabled })
++    } catch (error) {
++      showNotice.error(error)
++    } finally {
++      setTunPending(false)
++    }
++  }
++
++  return (
++    <Box
++      component="section"
++      aria-label={text.title}
++      sx={{
++        p: 3,
++        borderRadius: '28px',
++        bgcolor: 'background.paper',
++        position: 'relative',
++        overflow: 'hidden',
++        containerType: 'inline-size',
++        backgroundImage: `radial-gradient(ellipse at 98% 0%, ${alpha(theme.palette.primary.main, 0.13)}, transparent 55%)`,
++      }}
++    >
++      <Box
++        sx={{
++          display: 'flex',
++          alignItems: 'center',
++          gap: 1.5,
++          mb: 2.5,
++          flexWrap: 'wrap',
++        }}
++      >
++        <Typography component="h2" sx={{ fontSize: 19, fontWeight: 700 }}>
++          {text.title}
++        </Typography>
++        <Chip
++          size="small"
++          label={status}
++          sx={{
++            bgcolor: alpha(color, 0.12),
++            color,
++            fontWeight: 600,
++            '& .MuiChip-label::before': {
++              content: '"●"',
++              mr: 0.75,
++              fontSize: 9,
++            },
++          }}
++        />
++        <Box sx={{ flex: 1 }} />
++        <Box
++          component="label"
++          sx={{ display: 'flex', alignItems: 'center', gap: 0.25 }}
++        >
++          <Typography variant="caption" color="text.secondary">
++            {text.autoRefresh}
++          </Typography>
++          <Switch
++            size="small"
++            checked={autoRefresh}
++            onChange={(_, checked) => setAutoRefresh(checked)}
++            slotProps={{ input: { 'aria-label': text.autoRefresh } }}
++          />
++        </Box>
++        <Tooltip title={text.refresh}>
++          <span>
++            <IconButton
++              aria-label={text.refresh}
++              disabled={!running || ipQuery.isFetching}
++              onClick={() => void ipQuery.refetch()}
++            >
++              {ipQuery.isFetching ? (
++                <CircularProgress size={20} />
++              ) : (
++                <RefreshRounded fontSize="small" />
++              )}
++            </IconButton>
++          </span>
++        </Tooltip>
++      </Box>
++
++      <Box
++        sx={{
++          display: 'grid',
++          gridTemplateColumns: 'minmax(0, 1fr) 180px',
++          gap: 3,
++          '@container (max-width: 560px)': {
++            gridTemplateColumns: 'minmax(0, 1fr)',
++          },
++        }}
++      >
++        <Box sx={{ minWidth: 0 }}>
++          <Typography variant="caption" color="text.secondary">
++            {ipInfo ? text.lastExit : text.outbound}
++          </Typography>
++          <Box
++            sx={{
++              display: 'flex',
++              alignItems: 'center',
++              gap: 1.5,
++              my: 1.5,
++              minWidth: 0,
++            }}
++          >
++            <Box
++              sx={{
++                width: 62,
++                height: 62,
++                flexShrink: 0,
++                display: 'grid',
++                placeItems: 'center',
++                borderRadius: '24px 29px 24px 29px',
++                bgcolor: alpha(theme.palette.primary.main, 0.13),
++                color: 'text.primary',
++                fontWeight: 750,
++                fontSize: 20,
++              }}
++            >
++              {ipInfo?.country_code?.toUpperCase() || '—'}
++            </Box>
++            <Box sx={{ minWidth: 0, flex: 1 }}>
++              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
++                <Typography
++                  sx={{
++                    fontSize: { xs: 25, md: 31 },
++                    fontWeight: 750,
++                    letterSpacing: '-0.025em',
++                    fontVariantNumeric: 'tabular-nums',
++                    overflowWrap: 'anywhere',
++                    lineHeight: 1.25,
++                  }}
++                >
++                  {ipInfo ? (showIp ? ipInfo.ip : '•••• •••• ••••') : '—'}
++                </Typography>
++                <Tooltip title={showIp ? text.hideIp : text.showIp}>
++                  <IconButton
++                    size="small"
++                    aria-label={showIp ? text.hideIp : text.showIp}
++                    onClick={() => setShowIp(!showIp)}
++                  >
++                    {showIp ? (
++                      <VisibilityOffRounded fontSize="small" />
++                    ) : (
++                      <VisibilityRounded fontSize="small" />
++                    )}
++                  </IconButton>
++                </Tooltip>
++              </Box>
++              <Typography
++                variant="body2"
++                color="text.secondary"
++                sx={{ mt: 0.5 }}
++              >
++                {ipInfo
++                  ? [ipInfo.country, ipInfo.city].filter(Boolean).join(' · ') ||
++                    text.unknown
++                  : text.notChecked}
++              </Typography>
++            </Box>
++          </Box>
++
++          <Box sx={{ display: 'flex', gap: 3, flexWrap: 'wrap', mt: 2.5 }}>
++            <Box>
++              <Typography
++                variant="caption"
++                color="text.secondary"
++                sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}
++              >
++                <AccessTimeRounded sx={{ fontSize: 15 }} />
++                {text.uptime}
++              </Typography>
++              <Typography
++                sx={{
++                  fontSize: 23,
++                  fontWeight: 650,
++                  fontVariantNumeric: 'tabular-nums',
++                  mt: 0.5,
++                }}
++              >
++                {formatUptime(uptime)}
++              </Typography>
++            </Box>
++            <Box sx={{ minWidth: 0, flex: '1 1 180px' }}>
++              <Typography
++                variant="caption"
++                color="text.secondary"
++                sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}
++              >
++                <DnsRounded sx={{ fontSize: 15 }} />
++                {text.organization}
++              </Typography>
++              <Typography
++                title={ipInfo?.asn_organization || ipInfo?.organization}
++                sx={{
++                  fontSize: 18,
++                  fontWeight: 650,
++                  mt: 0.75,
++                  overflow: 'hidden',
++                  textOverflow: 'ellipsis',
++                  whiteSpace: 'nowrap',
++                }}
++              >
++                {[
++                  ipInfo?.asn ? `AS${ipInfo.asn}` : '',
++                  ipInfo?.asn_organization || ipInfo?.organization,
++                ]
++                  .filter(Boolean)
++                  .join(' · ') || '—'}
++              </Typography>
++            </Box>
++          </Box>
++        </Box>
++
++        <Box
++          sx={{
++            display: 'flex',
++            flexDirection: 'column',
++            alignItems: 'center',
++            gap: 1,
++            '@container (max-width: 560px)': {
++              flexDirection: 'row',
++              justifyContent: 'space-between',
++              flexWrap: 'wrap',
++            },
++          }}
++        >
++          <Box
++            sx={{
++              display: 'flex',
++              flexDirection: 'column',
++              alignItems: 'center',
++            }}
++          >
++            <Tooltip title={`${systemAction}. ${text.systemHint}`}>
++              <span>
++                <ButtonBase
++                  aria-label={systemAction}
++                  onClick={() => void toggleSystem()}
++                  disabled={
++                    systemPending || isLoading || (!running && !systemProxy)
++                  }
++                  sx={{
++                    width: 112,
++                    height: 112,
++                    position: 'relative',
++                    color: systemProxy
++                      ? 'primary.contrastText'
++                      : 'text.secondary',
++                    transition: 'transform 150ms ease',
++                    '&:hover': { transform: 'scale(1.04)' },
++                    '&:active': { transform: 'scale(0.96)' },
++                    '&.Mui-focusVisible': {
++                      outline: `2px solid ${theme.palette.primary.main}`,
++                      outlineOffset: 4,
++                      borderRadius: '50%',
++                    },
++                    '&.Mui-disabled': { opacity: 0.5 },
++                    '@media (prefers-reduced-motion: reduce)': {
++                      transition: 'none',
++                    },
++                  }}
++                >
++                  <Box
++                    component="svg"
++                    viewBox="0 0 120 120"
++                    aria-hidden="true"
++                    sx={{
++                      position: 'absolute',
++                      inset: 0,
++                      width: '100%',
++                      height: '100%',
++                      fill: systemProxy
++                        ? theme.palette.primary.main
++                        : alpha(theme.palette.primary.main, 0.17),
++                    }}
++                  >
++                    <path d={flowerPath} />
++                  </Box>
++                  {systemPending ? (
++                    <CircularProgress
++                      size={28}
++                      color="inherit"
++                      sx={{ position: 'relative' }}
++                    />
++                  ) : systemProxy ? (
++                    <PauseRounded sx={{ fontSize: 43, position: 'relative' }} />
++                  ) : (
++                    <PlayArrowRounded
++                      sx={{ fontSize: 43, position: 'relative' }}
++                    />
++                  )}
++                </ButtonBase>
++              </span>
++            </Tooltip>
++            <Typography sx={{ fontSize: 13, fontWeight: 650, mt: 0.5 }}>
++              {text.systemProxy} · {systemProxy ? text.on : text.off}
++            </Typography>
++          </Box>
++          <Tooltip
++            title={isTunModeAvailable ? text.systemHint : text.tunUnavailable}
++          >
++            <Box
++              sx={{
++                display: 'flex',
++                alignItems: 'center',
++                gap: 1,
++                px: 1.5,
++                py: 0.5,
++                borderRadius: '20px',
++                bgcolor: alpha(theme.palette.text.primary, 0.04),
++              }}
++            >
++              <Typography variant="body2">{text.tun}</Typography>
++              <Switch
++                size="small"
++                checked={tun}
++                disabled={tunPending || isLoading || !isTunModeAvailable}
++                onChange={(_, checked) => void toggleTun(checked)}
++                slotProps={{ input: { 'aria-label': text.tun } }}
++              />
++            </Box>
++          </Tooltip>
++        </Box>
++      </Box>
++
++      <Box
++        sx={{
++          display: 'flex',
++          flexWrap: 'wrap',
++          alignItems: 'center',
++          gap: 1,
++          mt: 3,
++        }}
++      >
++        <Chip
++          size="small"
++          label={
++            reputation
++              ? text.networkTypes[reputation.networkType]
++              : text.typeUnchecked
++          }
++        />
++        <Chip size="small" label={reputationLabel} sx={{ maxWidth: '100%' }} />
++        {reputation?.riskScore != null && (
++          <Tooltip title={text.scoreHint}>
++            <Chip
++              size="small"
++              label={`${text.score} ${reputation.riskScore}/100`}
++            />
++          </Tooltip>
++        )}
++        <Box sx={{ flex: 1 }} />
++        <Button
++          size="small"
++          startIcon={
++            isChecking ? <CircularProgress size={15} /> : <ShieldOutlined />
++          }
++          disabled={!ipInfo || isChecking || ipQuery.isFetching}
++          onClick={() => void check()}
++          sx={{ borderRadius: '18px', textTransform: 'none' }}
++        >
++          {isChecking
++            ? text.checking
++            : reputation || failed
++              ? text.recheck
++              : text.check}
++        </Button>
++      </Box>
++      <Typography
++        variant="caption"
++        color="text.secondary"
++        sx={{ display: 'block', mt: 1, lineHeight: 1.6 }}
++      >
++        {reputation
++          ? `IPQuery · ${text.checkedAt} ${dateText(reputation.checkedAt)}. ${text.reputationHint}`
++          : failed
++            ? text.reputationFailed
++            : text.consent}
++      </Typography>
++      <Typography
++        variant="caption"
++        color={ipQuery.error ? 'warning.main' : 'text.secondary'}
++        sx={{ display: 'block', mt: 0.75, lineHeight: 1.6 }}
++      >
++        {ipQuery.error
++          ? ipInfo
++            ? text.staleIp
++            : text.ipFailed
++          : text.routeHint}
++        {ipSource && ipInfo
++          ? ` ${text.ipSource}: ${ipSource} · ${dateText(ipInfo.lastFetchTs)}`
++          : ''}
++      </Typography>
++    </Box>
++  )
++}
+diff --git a/src/components/home/proxy-tun-card.tsx b/src/components/home/proxy-tun-card.tsx
+index a9dfc14125bb9aa8e941570dc8dd28cf77522a9f..1e20635cf8ab932e5b74adaaf78d65848caa0737 100644
+--- a/src/components/home/proxy-tun-card.tsx
++++ b/src/components/home/proxy-tun-card.tsx
+@@ -6,9 +6,9 @@ import {
+ } from '@mui/icons-material'
+ import {
+   Box,
++  Button,
+   Typography,
+   Stack,
+-  Paper,
+   Tooltip,
+   alpha,
+   useTheme,
+@@ -36,44 +36,35 @@ interface TabButtonProps {
+ // Tab组件
+ const TabButton: FC<TabButtonProps> = memo(
+   ({ isActive, onClick, icon: Icon, label, hasIndicator = false }) => (
+-    <Paper
+-      elevation={isActive ? 2 : 0}
++    <Button
++      aria-pressed={isActive}
+       onClick={onClick}
+       sx={{
+-        cursor: 'pointer',
+-        px: 2,
++        px: 1.5,
+         py: 1,
+         display: 'flex',
+         alignItems: 'center',
+         justifyContent: 'center',
+         gap: 1,
+-        bgcolor: isActive ? 'primary.main' : 'background.paper',
+-        color: isActive ? 'primary.contrastText' : 'text.primary',
+-        borderRadius: 1.5,
++        bgcolor: isActive ? 'primary.main' : 'action.hover',
++        color: isActive ? 'primary.contrastText' : 'text.secondary',
++        borderRadius: '20px',
+         flex: 1,
+-        maxWidth: 160,
+-        transition: 'all 0.2s ease-in-out',
++        minWidth: 0,
++        minHeight: 48,
++        transition: 'background-color 0.2s ease, color 0.2s ease',
+         position: 'relative',
+         '&:hover': {
+-          transform: 'translateY(-1px)',
+-          boxShadow: 1,
++          bgcolor: isActive ? 'primary.main' : 'action.selected',
+         },
+-        '&:after': isActive
+-          ? {
+-              content: '""',
+-              position: 'absolute',
+-              bottom: -9,
+-              left: '50%',
+-              width: 2,
+-              height: 9,
+-              bgcolor: 'primary.main',
+-              transform: 'translateX(-50%)',
+-            }
+-          : {},
+       }}
+     >
+       <Icon fontSize="small" />
+-      <Typography variant="body2" sx={{ fontWeight: isActive ? 600 : 400 }}>
++      <Typography
++        variant="body2"
++        component="span"
++        sx={{ fontWeight: isActive ? 600 : 400 }}
++      >
+         {label}
+       </Typography>
+       {hasIndicator && (
+@@ -82,14 +73,14 @@ const TabButton: FC<TabButtonProps> = memo(
+             width: 8,
+             height: 8,
+             borderRadius: '50%',
+-            bgcolor: isActive ? '#fff' : 'success.main',
++            bgcolor: isActive ? 'primary.contrastText' : 'success.main',
+             position: 'absolute',
+             top: 8,
+             right: 8,
+           }}
+         />
+       )}
+-    </Paper>
++    </Button>
+   ),
+ )
+ 
+@@ -106,15 +97,10 @@ const TabDescription: FC<TabDescriptionProps> = memo(
+         variant="caption"
+         component="div"
+         sx={{
+-          width: '95%',
++          width: '100%',
+           textAlign: 'center',
+           color: 'text.secondary',
+-          p: 0.8,
+-          borderRadius: 1,
+-          borderColor: 'primary.main',
+-          borderWidth: 1,
+-          borderStyle: 'solid',
+-          backgroundColor: 'background.paper',
++          py: 0.5,
+           display: 'flex',
+           alignItems: 'center',
+           justifyContent: 'center',
+@@ -185,6 +171,8 @@ export const ProxyTunCard: FC = () => {
+   return (
+     <Box sx={{ display: 'flex', flexDirection: 'column', width: '100%' }}>
+       <Stack
++        role="group"
++        aria-label={t('home.page.cards.networkSettings')}
+         direction="row"
+         spacing={1}
+         sx={{
+@@ -229,9 +217,9 @@ export const ProxyTunCard: FC = () => {
+       <Box
+         sx={{
+           mt: 0,
+-          p: 1,
+-          bgcolor: alpha(theme.palette.primary.main, 0.04),
+-          borderRadius: 2,
++          p: 1.25,
++          bgcolor: alpha(theme.palette.primary.main, 0.06),
++          borderRadius: '18px',
+         }}
+       >
+         <ProxyControlSwitches
+diff --git a/src/components/layout/layout-item.tsx b/src/components/layout/layout-item.tsx
+index 1e3f5c7c89dc3a6c9ba846c14389cd7732514906..4d8557cb27550d280ef571aa78a23dd759dbfa44 100644
+--- a/src/components/layout/layout-item.tsx
++++ b/src/components/layout/layout-item.tsx
+@@ -33,34 +33,38 @@ export const LayoutItem = (props: Props) => {
+     <ListItem
+       ref={sortable?.ref}
+       style={sortable?.style}
+-      sx={{ py: 0.5, maxWidth: 250, mx: 'auto', padding: '4px 0px' }}
++      sx={{ maxWidth: 250, mx: 'auto', padding: '3px 0px' }}
+     >
+       <ListItemButton
+         ref={sortable?.handleRef}
+         selected={!!match}
+         sx={[
+           {
+-            borderRadius: 2,
+-            marginLeft: 1.25,
+-            paddingLeft: 1,
+-            paddingRight: 1,
+-            marginRight: 1.25,
++            borderRadius: '18px',
++            minHeight: 48,
++            marginLeft: 1.5,
++            paddingLeft: 1.5,
++            paddingRight: 1.5,
++            marginRight: 1.5,
+             cursor: 'pointer',
+             '& .MuiListItemText-primary': {
+-              color: 'text.primary',
+-              fontWeight: '700',
++              color: 'text.secondary',
++              fontWeight: 500,
+             },
+           },
+-          ({ palette: { mode, primary } }) => {
++          ({ palette: { mode, primary, text } }) => {
+             const bgcolor =
+               mode === 'light'
+-                ? alpha(primary.main, 0.15)
+-                : alpha(primary.main, 0.35)
+-            const color = mode === 'light' ? '#1f1f1f' : '#ffffff'
++                ? alpha(primary.main, 0.12)
++                : alpha(primary.main, 0.16)
++            const color = primary.main
+             return {
++              color: text.secondary,
++              '&:hover': { bgcolor: alpha(primary.main, 0.06) },
+               '&.Mui-selected': { bgcolor },
+               '&.Mui-selected:hover': { bgcolor },
+               '&.Mui-selected .MuiListItemText-primary': { color },
++              '&.Mui-selected .MuiListItemIcon-root': { color },
+             }
+           },
+         ]}
+@@ -71,8 +75,8 @@ export const LayoutItem = (props: Props) => {
+         {(effectiveMenuIcon === 'monochrome' || !effectiveMenuIcon) && (
+           <ListItemIcon
+             sx={{
+-              color: 'text.primary',
+-              marginLeft: '6px',
++              color: 'inherit',
++              minWidth: 36,
+               cursor: 'inherit',
+             }}
+           >
+@@ -80,12 +84,14 @@ export const LayoutItem = (props: Props) => {
+           </ListItemIcon>
+         )}
+         {effectiveMenuIcon === 'colorful' && (
+-          <ListItemIcon sx={{ cursor: 'inherit' }}>{icon[1]}</ListItemIcon>
++          <ListItemIcon sx={{ cursor: 'inherit', minWidth: 36 }}>
++            {icon[1]}
++          </ListItemIcon>
+         )}
+         <ListItemText
+           sx={{
+-            textAlign: 'center',
+-            marginLeft: effectiveMenuIcon === 'disable' ? '' : '-35px',
++            textAlign: effectiveMenuIcon === 'disable' ? 'center' : 'left',
++            marginLeft: 0,
+           }}
+           primary={children}
+         />
+diff --git a/src/hooks/use-ip-reputation.ts b/src/hooks/use-ip-reputation.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..75cd930c651f7488080da39e1d1676b54bcb2c4c
+--- /dev/null
++++ b/src/hooks/use-ip-reputation.ts
+@@ -0,0 +1,58 @@
++import { useEffect, useMemo, useRef, useState } from 'react'
++
++import {
++  checkIpReputation,
++  readCachedIpReputation,
++} from '@/services/ip-reputation'
++import type { IpReputation } from '@/utils/ip-reputation'
++
++interface LookupState {
++  ip: string
++  phase: 'checking' | 'ready' | 'failed'
++  value?: IpReputation
++}
++
++export function useIpReputation(ip: string | undefined) {
++  const [lookup, setLookup] = useState<LookupState | null>(null)
++  const controllerRef = useRef<AbortController | null>(null)
++  const cached = useMemo(
++    () => (ip ? readCachedIpReputation(ip) : undefined),
++    [ip],
++  )
++
++  useEffect(
++    () => () => {
++      controllerRef.current?.abort()
++      controllerRef.current = null
++    },
++    [],
++  )
++
++  const check = async () => {
++    if (!ip) return
++    controllerRef.current?.abort()
++    const controller = new AbortController()
++    controllerRef.current = controller
++    setLookup({ ip, phase: 'checking' })
++    try {
++      const value = await checkIpReputation(ip, controller.signal)
++      if (controllerRef.current === controller && !controller.signal.aborted) {
++        setLookup({ ip, phase: 'ready', value })
++      }
++    } catch {
++      if (controllerRef.current === controller && !controller.signal.aborted) {
++        setLookup({ ip, phase: 'failed' })
++      }
++    } finally {
++      if (controllerRef.current === controller) controllerRef.current = null
++    }
++  }
++
++  const current = lookup?.ip === ip ? lookup : null
++  return {
++    reputation: current ? current.value : cached,
++    isChecking: current?.phase === 'checking',
++    failed: current?.phase === 'failed',
++    check,
++  }
++}
+diff --git a/src/pages/_layout/hooks/use-custom-theme.ts b/src/pages/_layout/hooks/use-custom-theme.ts
+index 2a09dfe325bb4f168a1e863680cfdcce8452c10c..d22862121446a4e7f733ed27b110879f8c8e69be 100644
+--- a/src/pages/_layout/hooks/use-custom-theme.ts
++++ b/src/pages/_layout/hooks/use-custom-theme.ts
+@@ -171,7 +171,7 @@ export const useCustomTheme = () => {
+             secondary: setting.secondary_text || dt.secondary_text,
+           },
+           background: {
+-            paper: dt.background_color,
++            paper: dt.surface_color,
+             default: dt.background_color,
+           },
+         },
+@@ -198,7 +198,7 @@ export const useCustomTheme = () => {
+           success: { main: dt.success_color },
+           text: { primary: dt.primary_text, secondary: dt.secondary_text },
+           background: {
+-            paper: dt.background_color,
++            paper: dt.surface_color,
+             default: dt.background_color,
+           },
+         },
+@@ -206,10 +206,33 @@ export const useCustomTheme = () => {
+       })
+     }
+ 
++    muiTheme = createTheme(muiTheme, {
++      components: {
++        MuiButton: {
++          styleOverrides: {
++            root: {
++              borderRadius: 14,
++              textTransform: 'none',
++              fontWeight: 600,
++            },
++          },
++        },
++        MuiOutlinedInput: {
++          styleOverrides: { root: { borderRadius: 14 } },
++        },
++        MuiDialog: {
++          styleOverrides: { paper: { borderRadius: 24 } },
++        },
++        MuiMenu: {
++          styleOverrides: { paper: { borderRadius: 18 } },
++        },
++      },
++    })
++
+     const rootEle = document.documentElement
+     if (rootEle) {
+-      const backgroundColor = mode === 'light' ? '#ECECEC' : dt.background_color
+-      const selectColor = mode === 'light' ? '#f5f5f5' : '#3E3E3E'
++      const backgroundColor = muiTheme.palette.background.default
++      const selectColor = muiTheme.palette.primary.contrastText
+       const scrollColor = mode === 'light' ? '#90939980' : '#555555'
+       const dividerColor =
+         mode === 'light' ? 'rgba(0, 0, 0, 0.06)' : 'rgba(255, 255, 255, 0.06)'
+@@ -228,7 +251,7 @@ export const useCustomTheme = () => {
+       )
+       rootEle.style.setProperty(
+         '--scrollbar-bg',
+-        mode === 'light' ? '#f1f1f1' : '#2E303D',
++        muiTheme.palette.background.default,
+       )
+       rootEle.style.setProperty(
+         '--scrollbar-thumb',
+@@ -281,7 +304,7 @@ export const useCustomTheme = () => {
+ 
+         /* 背景图处理 */
+         body {
+-          font-family: ${dt.font_family};
++          font-family: ${muiTheme.typography.fontFamily};
+           background-color: var(--background-color);
+           ${
+             hasUserBackground
+@@ -304,17 +327,16 @@ export const useCustomTheme = () => {
+ 
+         /* 确保模态框和对话框也使用暗色主题 */
+         .MuiDialog-paper {
+-          background-color: ${mode === 'light' ? '#ffffff' : '#2E303D'} !important;
++          background-color: ${muiTheme.palette.background.paper};
+         }
+ 
+-        /* 移除可能的白色点或线条 */
+-        * {
+-          outline: none !important;
+-          box-shadow: none !important;
++        .MuiButtonBase-root.Mui-focusVisible {
++          outline: 2px solid ${muiTheme.palette.primary.main};
++          outline-offset: 2px;
+         }
+       `
+ 
+-      styleElement.innerHTML = effectiveInjectedCss + globalStyles
++      styleElement.innerHTML = globalStyles + effectiveInjectedCss
+     }
+ 
+     return muiTheme
+diff --git a/src/pages/_theme.tsx b/src/pages/_theme.tsx
+index add70971bfb643be92dd0613df10c5d7e731337a..fffaa0eb65b4a7d6e407fa215404a11b80c48dc6 100644
+--- a/src/pages/_theme.tsx
++++ b/src/pages/_theme.tsx
+@@ -3,15 +3,16 @@ const OS = getSystem()
+ 
+ // default theme setting
+ export const defaultTheme = {
+-  primary_color: '#007AFF',
+-  secondary_color: '#FC9B76',
+-  primary_text: '#000000',
+-  secondary_text: '#3C3C4399',
+-  info_color: '#007AFF',
++  primary_color: '#785673',
++  secondary_color: '#74658D',
++  primary_text: '#27222A',
++  secondary_text: '#6C626E',
++  info_color: '#5B6B91',
+   error_color: '#FF3B30',
+   warning_color: '#FF9500',
+   success_color: '#06943D',
+-  background_color: '#F5F5F5',
++  background_color: '#F6F2F6',
++  surface_color: '#FFFBFF',
+   font_family: `-apple-system, BlinkMacSystemFont,"Microsoft YaHei UI", "Microsoft YaHei", Roboto, "Helvetica Neue", Arial, sans-serif, "Apple Color Emoji"${
+     OS === 'windows' ? ', twemoji mozilla' : ''
+   }`,
+@@ -20,12 +21,13 @@ export const defaultTheme = {
+ // dark mode
+ export const defaultDarkTheme = {
+   ...defaultTheme,
+-  primary_color: '#0A84FF',
+-  secondary_color: '#FF9F0A',
+-  primary_text: '#FFFFFF',
+-  background_color: '#2E303D',
+-  secondary_text: '#EBEBF599',
+-  info_color: '#0A84FF',
++  primary_color: '#D3B4CF',
++  secondary_color: '#BFB0DD',
++  primary_text: '#F3EDF2',
++  background_color: '#171517',
++  surface_color: '#262326',
++  secondary_text: '#C2B8C1',
++  info_color: '#B7C4E9',
+   error_color: '#FF453A',
+   warning_color: '#FF9F0A',
+   success_color: '#30D158',
+diff --git a/src/pages/home.tsx b/src/pages/home.tsx
+index 3937d4e57883430bca8cd66ef18a45a5d2533a67..16b3c83d31469f0174e7482e9e6e9041d0473ff3 100644
+--- a/src/pages/home.tsx
++++ b/src/pages/home.tsx
+@@ -26,11 +26,13 @@ import { Suspense, lazy, useCallback, useMemo, useState } from 'react'
+ import { useTranslation } from 'react-i18next'
+ 
+ import { BasePage } from '@/components/base'
++import { AppTrafficCard } from '@/components/home/app-traffic-card'
+ import { ClashModeCard } from '@/components/home/clash-mode-card'
+ import { CurrentProxyCard } from '@/components/home/current-proxy-card'
+ import { EnhancedCard } from '@/components/home/enhanced-card'
+ import { EnhancedTrafficStats } from '@/components/home/enhanced-traffic-stats'
+ import { HomeProfileCard } from '@/components/home/home-profile-card'
++import { OutboundStatusCard } from '@/components/home/outbound-status-card'
+ import { ProxyTunCard } from '@/components/home/proxy-tun-card'
+ import { useProfiles } from '@/hooks/use-profiles'
+ import { useVerge } from '@/hooks/use-verge'
+@@ -43,10 +45,6 @@ const preloadTestCard = () =>
+   import('@/components/home/test-card').then((module) => ({
+     default: module.TestCard,
+   }))
+-const preloadIpInfoCard = () =>
+-  import('@/components/home/ip-info-card').then((module) => ({
+-    default: module.IpInfoCard,
+-  }))
+ const preloadClashInfoCard = () =>
+   import('@/components/home/clash-info-card').then((module) => ({
+     default: module.ClashInfoCard,
+@@ -57,7 +55,6 @@ const preloadSystemInfoCard = () =>
+   }))
+ 
+ const LazyTestCard = lazy(preloadTestCard)
+-const LazyIpInfoCard = lazy(preloadIpInfoCard)
+ const LazyClashInfoCard = lazy(preloadClashInfoCard)
+ const LazySystemInfoCard = lazy(preloadSystemInfoCard)
+ 
+@@ -66,7 +63,6 @@ const LazySystemInfoCard = lazy(preloadSystemInfoCard)
+ export const preloadHomePageCards = () =>
+   Promise.all([
+     preloadTestCard().catch(() => {}),
+-    preloadIpInfoCard().catch(() => {}),
+     preloadClashInfoCard().catch(() => {}),
+     preloadSystemInfoCard().catch(() => {}),
+   ])
+@@ -259,7 +255,7 @@ const HomePage = () => {
+       if (!homeCards[cardKey]) return null
+ 
+       return (
+-        <Grid size={size} key={cardKey}>
++        <Grid size={size === 12 ? { xs: 6, md: 12 } : 6} key={cardKey}>
+           {component}
+         </Grid>
+       )
+@@ -269,13 +265,14 @@ const HomePage = () => {
+ 
+   const criticalCards = useMemo(
+     () => [
++      renderCard('ip', <OutboundStatusCard />, 12),
++      renderCard('network', <NetworkSettingsCard />),
++      renderCard('mode', <ClashModeEnhancedCard />),
+       renderCard(
+         'profile',
+         <HomeProfileCard current={current} onProfileUpdated={mutateProfiles} />,
+       ),
+       renderCard('proxy', <CurrentProxyCard />),
+-      renderCard('network', <NetworkSettingsCard />),
+-      renderCard('mode', <ClashModeEnhancedCard />),
+     ],
+     [current, mutateProfiles, renderCard],
+   )
+@@ -284,13 +281,16 @@ const HomePage = () => {
+     () => [
+       renderCard(
+         'traffic',
+-        <EnhancedCard
+-          title={t('home.page.cards.trafficStats')}
+-          icon={<SpeedOutlined />}
+-          iconColor="secondary"
+-        >
+-          <EnhancedTrafficStats />
+-        </EnhancedCard>,
++        <Box sx={{ display: 'grid', gap: 2.5, minWidth: 0 }}>
++          <EnhancedCard
++            title={t('home.page.cards.trafficStats')}
++            icon={<SpeedOutlined />}
++            iconColor="secondary"
++          >
++            <EnhancedTrafficStats />
++          </EnhancedCard>
++          <AppTrafficCard />
++        </Box>,
+         12,
+       ),
+       renderCard(
+@@ -299,12 +299,6 @@ const HomePage = () => {
+           <LazyTestCard />
+         </Suspense>,
+       ),
+-      renderCard(
+-        'ip',
+-        <Suspense fallback={<Skeleton variant="rectangular" height={200} />}>
+-          <LazyIpInfoCard />
+-        </Suspense>,
+-      ),
+       renderCard(
+         'clashinfo',
+         <Suspense fallback={<Skeleton variant="rectangular" height={200} />}>
+@@ -323,7 +317,7 @@ const HomePage = () => {
+   return (
+     <BasePage
+       title={t('home.page.title')}
+-      contentStyle={{ padding: 2 }}
++      contentStyle={{ padding: '8px 12px 24px', boxSizing: 'border-box' }}
+       header={
+         <Box sx={{ display: 'flex', alignItems: 'center' }}>
+           <Tooltip title={t('home.page.tooltips.lightweightMode')} arrow>
+@@ -353,7 +347,7 @@ const HomePage = () => {
+         </Box>
+       }
+     >
+-      <Grid container spacing={1.5} columns={{ xs: 6, sm: 6, md: 12 }}>
++      <Grid container spacing={2.5} columns={{ xs: 6, sm: 6, md: 12 }}>
+         {criticalCards}
+ 
+         {nonCriticalCards}
+diff --git a/src/services/api.ts b/src/services/api.ts
+index 343ab2e61dab46a3859ccaa0cea5c8356fa3518f..c2ac375f5c6ad0aa7d67e0cd83399fd11766fe36 100644
+--- a/src/services/api.ts
++++ b/src/services/api.ts
+@@ -79,15 +79,22 @@ const IP_CHECK_SERVICES: ServiceConfig[] = [
+     mapping: (data) => ({
+       ip: data.ip || '',
+       country_code: data.location?.country_code || '',
+-      country: data.location?.country || '',
+-      region: data.location?.state || '',
+-      city: data.location?.city || '',
+-      organization: data.asn?.org || data.company?.name || '',
+-      asn: data.asn?.asn || 0,
++      country: data.location?.country || data.country || '',
++      region: data.location?.state || data.region || '',
++      city: data.location?.city || data.city || '',
++      organization:
++        data.asn?.org ||
++        data.company?.name ||
++        (typeof data.company === 'string' ? data.company : ''),
++      asn:
++        data.asn?.asn ||
++        (typeof data.asn === 'string'
++          ? Number(data.asn.match(/^AS(\d+)/)?.[1]) || 0
++          : 0),
+       asn_organization: data.asn?.org || '',
+-      longitude: data.location?.longitude || 0,
+-      latitude: data.location?.latitude || 0,
+-      timezone: data.location?.timezone || '',
++      longitude: data.location?.longitude ?? data.lon ?? 0,
++      latitude: data.location?.latitude ?? data.lat ?? 0,
++      timezone: data.location?.timezone || data.timezone || '',
+     }),
+   },
+   {
+@@ -213,7 +220,7 @@ const resolveProxyBasicAuth = async (
+   }
+ }
+ 
+-const resolveIpProxy = async () => {
++export const resolveIpProxy = async () => {
+   const { mixedPort, allowLan, bindAddress, authentication } =
+     await getBaseConfig()
+   const proxyUrl = `http://${getProxyHost(allowLan, bindAddress)}:${mixedPort}`
+@@ -231,7 +238,7 @@ const resolveIpProxy = async () => {
+ 
+ // 获取当前IP和地理位置信息
+ export const getIpInfo = async (): Promise<
+-  IpInfo & { lastFetchTs: number }
++  IpInfo & { lastFetchTs: number; source: string }
+ > => {
+   // 配置参数
+   const maxRetries = 2
+@@ -289,6 +296,7 @@ export const getIpInfo = async (): Promise<
+               return Object.assign(service.mapping(data), {
+                 // use last fetch success timestamp
+                 lastFetchTs: Date.now(),
++                source: service.url,
+               })
+             } else {
+               return bail(new Error(`无效的响应格式 from ${service.url}`))
+diff --git a/src/services/app-traffic-export.ts b/src/services/app-traffic-export.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..0d01111e13cfe567a21e225156b57b748a11f882
+--- /dev/null
++++ b/src/services/app-traffic-export.ts
+@@ -0,0 +1,18 @@
++import { save } from '@tauri-apps/plugin-dialog'
++import { writeTextFile } from '@tauri-apps/plugin-fs'
++
++import { appTrafficCsv } from '@/utils/app-traffic'
++import type { AppTrafficFilter, AppTrafficSummary } from '@/utils/app-traffic'
++
++export async function exportAppTraffic(
++  rows: readonly AppTrafficSummary[],
++  route: AppTrafficFilter,
++  days: number,
++) {
++  const path = await save({
++    defaultPath: `app-traffic-${route}-${days}d.csv`,
++    filters: [{ name: 'CSV', extensions: ['csv'] }],
++  })
++  if (!path) return
++  await writeTextFile(path, appTrafficCsv(rows, route, days))
++}
+diff --git a/src/services/bindings.ts b/src/services/bindings.ts
+index 89c74e223a25d85fb758ea96b471d19dcfaa2465..39e1133fe297209d0360d5822c7847a24f08fcfa 100644
+--- a/src/services/bindings.ts
++++ b/src/services/bindings.ts
+@@ -66,6 +66,8 @@ export const commands = {
+   getRuntimeConfig: () =>
+     __TAURI_INVOKE<YamlMapping | null>('get_runtime_config'),
+   getProxyView: () => __TAURI_INVOKE<ProxyViewV1_Serialize>('get_proxy_view'),
++  getAppTraffic: (days: number) =>
++    __TAURI_INVOKE<AppTrafficReport_Serialize>('get_app_traffic', { days }),
+   getRuntimeYaml: () => __TAURI_INVOKE<string>('get_runtime_yaml'),
+   getRuntimeLogs: () => __TAURI_INVOKE<RuntimeLogs>('get_runtime_logs'),
+   getRuntimeProxyChainConfig: (proxyChainExitNode: string) =>
+@@ -187,6 +189,86 @@ export const commands = {
+ }
+ 
+ /* Types */
++export type AppTrafficDay = {
++  date: string
++  upload: number
++  download: number
++  proxyUpload: number
++  proxyDownload: number
++  directUpload: number
++  directDownload: number
++}
++
++export type AppTrafficReport =
++  | AppTrafficReport_Serialize
++  | AppTrafficReport_Deserialize
++
++export type AppTrafficReport_Deserialize = {
++  firstAt?: number | null
++  lastSampleAt?: number | null
++  retentionDays: number
++  days: number
++  collecting: boolean
++  processMode: string
++  storageError?: string | null
++  rows: AppTrafficRow_Deserialize[]
++  daily: AppTrafficDay[]
++  sampledUpload: number
++  sampledDownload: number
++  observedUpload: number
++  observedDownload: number
++  unattributedUpload: number
++  unattributedDownload: number
++}
++
++export type AppTrafficReport_Serialize = {
++  firstAt: number | null
++  lastSampleAt: number | null
++  retentionDays: number
++  days: number
++  collecting: boolean
++  processMode: string
++  storageError: string | null
++  rows: AppTrafficRow_Serialize[]
++  daily: AppTrafficDay[]
++  sampledUpload: number
++  sampledDownload: number
++  observedUpload: number
++  observedDownload: number
++  unattributedUpload: number
++  unattributedDownload: number
++}
++
++export type AppTrafficRoute = 'proxy' | 'direct' | 'rejected' | 'unknown'
++
++export type AppTrafficRow = AppTrafficRow_Serialize | AppTrafficRow_Deserialize
++
++export type AppTrafficRow_Deserialize = {
++  appId: string
++  name: string
++  path?: string | null
++  route: AppTrafficRoute
++  upload: number
++  download: number
++  activeConnections: number
++  uploadRate: number
++  downloadRate: number
++  lastSeenAt: number
++}
++
++export type AppTrafficRow_Serialize = {
++  appId: string
++  name: string
++  path: string | null
++  route: AppTrafficRoute
++  upload: number
++  download: number
++  activeConnections: number
++  uploadRate: number
++  downloadRate: number
++  lastSeenAt: number
++}
++
+ export type AutoProxy = {
+   enable: boolean
+   url: string
+diff --git a/src/services/cmds.ts b/src/services/cmds.ts
+index a3b91c9fb9aaae165c16b2ba2f28cb4a63633892..001f170debbc6b5d70536930a932143343cc3db0 100644
+--- a/src/services/cmds.ts
++++ b/src/services/cmds.ts
+@@ -17,6 +17,10 @@ import type {
+   ProfileCreate,
+ } from './bindings'
+ 
++export async function getAppTraffic(days: number) {
++  return commands.getAppTraffic(days)
++}
++
+ export type {
+   RunningMode,
+   RunStateView_Serialize as RunState,
+diff --git a/src/services/ip-reputation.ts b/src/services/ip-reputation.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..02cc21ad081a05bf7e3084845e93ec80d496002f
+--- /dev/null
++++ b/src/services/ip-reputation.ts
+@@ -0,0 +1,94 @@
++import { fetch } from '@tauri-apps/plugin-http'
++import isIP from 'validator/es/lib/isIP'
++
++import { parseIpReputation, type IpReputation } from '@/utils/ip-reputation'
++
++import { resolveIpProxy } from './api'
++
++const CACHE_KEY = 'clash-verge-ip-reputation-v1'
++const CACHE_MAX_AGE = 3 * 24 * 60 * 60 * 1000
++const CACHE_LIMIT = 32
++const LOOKUP_TIMEOUT = 8000
++
++const isCachedRecord = (value: unknown): value is IpReputation => {
++  if (!value || typeof value !== 'object') return false
++  const item = value as Partial<IpReputation>
++  return (
++    typeof item.ip === 'string' &&
++    isIP(item.ip) &&
++    item.source === 'IPQuery' &&
++    typeof item.checkedAt === 'number' &&
++    item.checkedAt <= Date.now() &&
++    Date.now() - item.checkedAt < CACHE_MAX_AGE &&
++    ['hosting', 'mobile', 'unclassified', 'unknown'].includes(
++      item.networkType ?? '',
++    ) &&
++    [item.isVpn, item.isProxy, item.isTor].every(
++      (flag) => flag === null || typeof flag === 'boolean',
++    ) &&
++    (item.riskScore === null ||
++      (typeof item.riskScore === 'number' &&
++        Number.isInteger(item.riskScore) &&
++        item.riskScore >= 0 &&
++        item.riskScore <= 100))
++  )
++}
++
++const readCache = (): IpReputation[] => {
++  try {
++    const data: unknown = JSON.parse(localStorage.getItem(CACHE_KEY) ?? '[]')
++    return Array.isArray(data)
++      ? data.filter(isCachedRecord).slice(0, CACHE_LIMIT)
++      : []
++  } catch {
++    return []
++  }
++}
++
++export const readCachedIpReputation = (ip: string) =>
++  readCache().find((record) => record.ip === ip)
++
++export async function checkIpReputation(
++  ip: string,
++  signal: AbortSignal,
++): Promise<IpReputation> {
++  if (!isIP(ip)) throw new Error('A valid outbound IP is required')
++  if (signal.aborted) throw new Error('IP lookup was cancelled')
++
++  const controller = new AbortController()
++  const abort = () => controller.abort()
++  signal.addEventListener('abort', abort, { once: true })
++  const timer = setTimeout(abort, LOOKUP_TIMEOUT)
++
++  try {
++    const proxy = await resolveIpProxy()
++    if (controller.signal.aborted) throw new Error('IP lookup timed out')
++    const response = await fetch(
++      `https://api.ipquery.io/${encodeURIComponent(ip)}?format=json`,
++      {
++        method: 'GET',
++        proxy,
++        signal: controller.signal,
++        connectTimeout: LOOKUP_TIMEOUT,
++      },
++    )
++    if (!response.ok) {
++      throw new Error(`IPQuery returned HTTP ${response.status}`)
++    }
++    const result = parseIpReputation(ip, await response.json())
++    if (controller.signal.aborted) throw new Error('IP lookup was cancelled')
++    try {
++      const records = readCache().filter((record) => record.ip !== ip)
++      localStorage.setItem(
++        CACHE_KEY,
++        JSON.stringify([result, ...records].slice(0, CACHE_LIMIT)),
++      )
++    } catch (error) {
++      console.warn('Could not cache the IPQuery result', error)
++    }
++    return result
++  } finally {
++    clearTimeout(timer)
++    signal.removeEventListener('abort', abort)
++  }
++}
+diff --git a/src/types/global.d.ts b/src/types/global.d.ts
+index c34125bc7cc1e0497aa6b590e34fc33d6ef1d755..3a98ebf1ef1da712c0eee2f3dd7349e42c9b29cb 100644
+--- a/src/types/global.d.ts
++++ b/src/types/global.d.ts
+@@ -22,6 +22,7 @@ interface IConfigData {
+   'socket-port': number
+   'allow-lan': boolean
+   'log-level': string
++  'find-process-mode'?: 'always' | 'strict' | 'off'
+   'mixed-port': number
+   'redir-port': number
+   'socks-port': number
+diff --git a/src/utils/app-traffic.test.ts b/src/utils/app-traffic.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..5433fb9de1b6ee96e5d4f29a05b9666afcfa67bd
+--- /dev/null
++++ b/src/utils/app-traffic.test.ts
+@@ -0,0 +1,51 @@
++import { describe, expect, it } from 'vitest'
++
++import type { AppTrafficRow_Serialize as AppTrafficRow } from '@/services/bindings'
++
++import { aggregateAppTraffic, appTrafficCsv } from './app-traffic'
++
++const row = (patch: Partial<AppTrafficRow>): AppTrafficRow => ({
++  appId: 'path:c:\\browser\\browser.exe',
++  name: 'browser.exe',
++  path: 'C:\\Browser\\browser.exe',
++  route: 'proxy',
++  upload: 10,
++  download: 90,
++  activeConnections: 1,
++  uploadRate: 1,
++  downloadRate: 9,
++  lastSeenAt: 1_700_000_000_000,
++  ...patch,
++})
++
++describe('application traffic presentation', () => {
++  it('keeps direct traffic out of proxy usage and distinguishes same-name executables', () => {
++    const rows = [
++      row({}),
++      row({ route: 'direct', upload: 20 }),
++      row({
++        appId: 'path:d:\\browser\\browser.exe',
++        path: 'D:\\Browser\\browser.exe',
++      }),
++    ]
++    const proxy = aggregateAppTraffic(rows, 'proxy')
++    expect(proxy).toHaveLength(2)
++    expect(proxy.reduce((sum, app) => sum + app.upload, 0)).toBe(20)
++    const all = aggregateAppTraffic(rows, 'all')
++    expect(all).toHaveLength(2)
++    expect(all[0].upload).toBe(30)
++    expect(all[0].activeConnections).toBe(2)
++    expect(rows[0].upload).toBe(10)
++  })
++
++  it('exports executable names as text instead of spreadsheet formulas', () => {
++    const csv = appTrafficCsv(
++      aggregateAppTraffic([row({ name: '=2+2,"app"' })], 'proxy'),
++      'proxy',
++      7,
++    )
++    expect(csv).toContain('"\'=2+2,""app"""')
++    expect(csv.startsWith('\uFEFF')).toBe(true)
++    expect(csv).toContain('"10","90","100"')
++  })
++})
+diff --git a/src/utils/app-traffic.ts b/src/utils/app-traffic.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..0abf6a00c821c6495ea309e6665202e3462d078b
+--- /dev/null
++++ b/src/utils/app-traffic.ts
+@@ -0,0 +1,98 @@
++import type { AppTrafficRow_Serialize as AppTrafficRow } from '@/services/bindings'
++
++export type AppTrafficFilter = 'proxy' | 'direct' | 'all'
++
++export interface AppTrafficSummary {
++  appId: string
++  name: string
++  path: string | null
++  upload: number
++  download: number
++  activeConnections: number
++  uploadRate: number
++  downloadRate: number
++  lastSeenAt: number
++}
++
++export const formatAppBytes = (value: number) => {
++  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB']
++  const bytes = Math.max(0, Number.isFinite(value) ? value : 0)
++  const index =
++    bytes < 1
++      ? 0
++      : Math.min(Math.floor(Math.log2(bytes) / 10), units.length - 1)
++  const amount = bytes / 1024 ** index
++  return `${amount.toLocaleString(undefined, { maximumFractionDigits: index === 0 ? 0 : 2 })} ${units[index]}`
++}
++
++export const aggregateAppTraffic = (
++  rows: readonly AppTrafficRow[],
++  route: AppTrafficFilter,
++): AppTrafficSummary[] => {
++  const apps = new Map<string, AppTrafficSummary>()
++  for (const row of rows) {
++    if (route !== 'all' && row.route !== route) continue
++    const current = apps.get(row.appId)
++    if (current) {
++      current.upload += row.upload
++      current.download += row.download
++      current.activeConnections += row.activeConnections
++      current.uploadRate += row.uploadRate
++      current.downloadRate += row.downloadRate
++      current.lastSeenAt = Math.max(current.lastSeenAt, row.lastSeenAt)
++    } else {
++      apps.set(row.appId, { ...row })
++    }
++  }
++  return [...apps.values()].sort(
++    (a, b) => b.upload + b.download - a.upload - a.download,
++  )
++}
++
++const csvCell = (value: string | number) => {
++  let text = String(value)
++  // Executable names and paths are untrusted spreadsheet input.
++  if (typeof value === 'string' && /^[\s]*[=+@-]/.test(text)) text = `'${text}`
++  return `"${text.replaceAll('"', '""')}"`
++}
++
++export const appTrafficCsv = (
++  rows: readonly AppTrafficSummary[],
++  route: AppTrafficFilter,
++  days: number,
++) => {
++  const header = [
++    'Application',
++    'Executable path',
++    'Route filter',
++    'Calendar days',
++    'Upload bytes',
++    'Download bytes',
++    'Total bytes',
++    'Active connections',
++    'Upload bytes/s',
++    'Download bytes/s',
++    'Last observed (ISO)',
++  ]
++  return (
++    '\uFEFF' +
++    [
++      header,
++      ...rows.map((row) => [
++        row.name,
++        row.path ?? '',
++        route,
++        days,
++        row.upload,
++        row.download,
++        row.upload + row.download,
++        row.activeConnections,
++        row.uploadRate,
++        row.downloadRate,
++        new Date(row.lastSeenAt).toISOString(),
++      ]),
++    ]
++      .map((record) => record.map(csvCell).join(','))
++      .join('\r\n')
++  )
++}
+diff --git a/src/utils/ip-reputation.test.ts b/src/utils/ip-reputation.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..d7359fd02dd9e221c863ce82a60649c59d03cdb8
+--- /dev/null
++++ b/src/utils/ip-reputation.test.ts
+@@ -0,0 +1,40 @@
++import { expect, it } from 'vitest'
++
++import { parseIpReputation } from './ip-reputation'
++
++it('keeps absent classification and reputation fields unknown', () => {
++  const result = parseIpReputation('192.0.2.10', { ip: '192.0.2.10' })
++  expect(result.networkType).toBe('unknown')
++  expect([result.isVpn, result.isProxy, result.isTor, result.riskScore]).toEqual([
++    null,
++    null,
++    null,
++    null,
++  ])
++})
++
++it('does not infer residential service from negative hosting and mobile flags', () => {
++  const result = parseIpReputation('192.0.2.10', {
++    ip: '192.0.2.10',
++    risk: {
++      is_datacenter: false,
++      is_mobile: false,
++      is_tor: false,
++      risk_score: 0,
++    },
++  })
++  expect(result.networkType).toBe('unclassified')
++  expect(result.riskScore).toBe(0)
++  expect(result.isProxy).toBeNull()
++})
++
++it('refuses a different exit but accepts equivalent IPv6 spellings', () => {
++  expect(() =>
++    parseIpReputation('192.0.2.10', { ip: '192.0.2.11' }),
++  ).toThrow('different IP')
++  expect(
++    parseIpReputation('2001:db8::1', {
++      ip: '2001:0db8:0000:0000:0000:0000:0000:0001',
++    }).ip,
++  ).toBe('2001:db8::1')
++})
+diff --git a/src/utils/ip-reputation.ts b/src/utils/ip-reputation.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..1277c93e39d9765117615c0a63efce06654a127f
+--- /dev/null
++++ b/src/utils/ip-reputation.ts
+@@ -0,0 +1,63 @@
++export interface IpReputation {
++  ip: string
++  networkType: 'hosting' | 'mobile' | 'unclassified' | 'unknown'
++  isVpn: boolean | null
++  isProxy: boolean | null
++  isTor: boolean | null
++  riskScore: number | null
++  source: 'IPQuery'
++  checkedAt: number
++}
++
++const objectValue = (value: unknown): Record<string, unknown> =>
++  value !== null && typeof value === 'object' && !Array.isArray(value)
++    ? (value as Record<string, unknown>)
++    : {}
++
++const flagValue = (value: unknown) =>
++  typeof value === 'boolean' ? value : null
++
++const normalizedIp = (ip: string) =>
++  new URL(`http://${ip.includes(':') ? `[${ip}]` : ip}`).hostname
++
++export function parseIpReputation(
++  ip: string,
++  response: unknown,
++  checkedAt = Date.now(),
++): IpReputation {
++  const data = objectValue(response)
++  if (
++    typeof data.ip !== 'string' ||
++    normalizedIp(data.ip) !== normalizedIp(ip)
++  ) {
++    throw new Error('IPQuery returned an answer for a different IP address')
++  }
++
++  const risk = objectValue(data.risk)
++  const isDatacenter = flagValue(risk.is_datacenter)
++  const isMobile = flagValue(risk.is_mobile)
++  const score = risk.risk_score
++
++  return {
++    ip,
++    networkType: isDatacenter
++      ? 'hosting'
++      : isMobile
++        ? 'mobile'
++        : isDatacenter === false && isMobile === false
++          ? 'unclassified'
++          : 'unknown',
++    isVpn: flagValue(risk.is_vpn),
++    isProxy: flagValue(risk.is_proxy),
++    isTor: flagValue(risk.is_tor),
++    riskScore:
++      typeof score === 'number' &&
++      Number.isInteger(score) &&
++      score >= 0 &&
++      score <= 100
++        ? score
++        : null,
++    source: 'IPQuery',
++    checkedAt,
++  }
++}
