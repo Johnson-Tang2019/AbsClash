@@ -71,9 +71,9 @@ cargo test -p clash-verge --lib --features clippy --locked core::app_traffic::mo
 pnpm exec tauri build --config local-build.json
 ```
 
-`prebuild` 下载上游使用的 Mihomo 和服务程序。`web:build` 执行类型检查并生成原生编译所需的前端产物。`gen:contract --check` 核对 Rust IPC 定义与已提交的 TypeScript 绑定。`local-build.json` 关闭需要官方私钥签名的自动更新产物生成。
+`prebuild` 下载 Mihomo 等构建资源，并从仓库内的源码编译服务程序。`web:build` 执行类型检查并生成原生编译所需的前端产物。`gen:contract --check` 核对 Rust IPC 定义与已提交的 TypeScript 绑定。`local-build.json` 关闭需要签名的自动更新产物生成。
 
-Windows NSIS 安装包通常输出到源码目录 `target\release\bundle\nsis`。安装包需在本地构建。自编译版本仍沿用上游应用标识和配置目录，安装前应先备份现有配置、退出正在运行的原版客户端。后续安装官方更新会覆盖定制功能；应先将补丁移植到相应的新上游版本。
+Windows NSIS 安装包输出到 `target/release/bundle/nsis`。Windows 应用名称为 **AbsClash**，主程序为 `absclash.exe`，应用标识为 `io.github.johnson-tang2019.absclash`。它使用独立的安装记录、配置目录和 `absclash_service` 服务。既有 Clash Verge 的配置需要自行导入。Windows 版通过本项目获取更新。
 
 ## 验证结果
 
@@ -81,7 +81,7 @@ Windows x64 上通过了 TypeScript 检查、ESLint、37 项 Vitest 测试和 Vi
 
 Windows x64 上已运行 `pnpm gen:contract --check`，Rust 生成的 IPC 绑定与仓库一致。该检查使用上游 CI 的资源占位方式，验证结束后移除占位文件。生成脚本统一输出 LF，避免 Windows 与 Linux 的换行差异造成误报。
 
-本次 `prebuild` 下载 Mihomo Alpha 资源时连接超时，Windows 安装包尚未生成。真实系统代理和 TUN 切换、实际进程归属以及全天后台采集尚待实机验证。
+Windows x64 Release 版已完成编译。真实系统代理和 TUN 切换、实际进程归属以及全天后台采集尚待实机验证。
 
 此前使用模拟原生接口和 HTTP 响应完成了 14 组浏览器交互检查，覆盖路由筛选和占比、IP 显隐、信誉查询与缓存、自动刷新偏好、失败提示，以及深色、浅色和 1024×660 窗口布局。
 
@@ -102,6 +102,7 @@ Windows x64 上已运行 `pnpm gen:contract --check`，Rust 生成的 IPC 绑定
 - [Clash Verge Rev](https://github.com/clash-verge-rev/clash-verge-rev/tree/e04fae62d961e2fda8dd71b1e792499828e8e0cd) 提供客户端源码和架构。AbsClash 基于该项目的 `e04fae62` 提交开发。
 - [FlClash](https://github.com/chen08209/FlClash) 提供首页视觉参考，包括连接状态卡、圆角和配色。AbsClash 的界面在 Clash Verge Rev 的 React/MUI 前端内实现。
 - [Mihomo](https://github.com/MetaCubeX/mihomo) 提供代理内核。应用流量功能使用其[连接接口](https://wiki.metacubex.one/api/)和[进程匹配配置](https://wiki.metacubex.one/config/general/)。
+- [Clash Verge Service IPC](vendor/clash-verge-service-ipc/UPSTREAM.md) 提供服务源码。AbsClash 为 Windows 服务、IPC 和服务状态目录设置了独立标识。
 - [IPQuery](https://ipquery.io/developers/fields) 提供手动查询时显示的出口 IP 信誉字段。
 - [上游构建说明](https://github.com/clash-verge-rev/clash-verge-rev/blob/e04fae62d961e2fda8dd71b1e792499828e8e0cd/CONTRIBUTING.md)和 [Tauri 编译环境](https://tauri.app/start/prerequisites/)列出原生构建依赖。
 

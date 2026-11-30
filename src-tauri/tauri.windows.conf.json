@@ -1,8 +1,15 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "identifier": "io.github.clash-verge-rev.clash-verge-rev",
+  "identifier": "io.github.johnson-tang2019.absclash",
+  "productName": "AbsClash",
+  "mainBinaryName": "absclash",
   "bundle": {
     "targets": ["nsis"],
+    "publisher": "AbsClash",
+    "shortDescription": "AbsClash",
+    "longDescription": "AbsClash, based on Clash Verge Rev",
+    "homepage": "https://github.com/Johnson-Tang2019/AbsClash",
+    "createUpdaterArtifacts": false,
     "windows": {
       "certificateThumbprint": null,
       "digestAlgorithm": "sha256",
@@ -20,6 +27,10 @@
         "template": "./packages/windows/installer.nsi"
       }
     }
+  },
+  "plugins": {
+    "updater": { "endpoints": [] },
+    "deep-link": { "desktop": { "schemes": ["absclash"] } }
   },
   "app": {
     "windows": [],

@@ -82,7 +82,9 @@ async fn resolve_setup() {
 
     crate::core::app_traffic::start();
 
-    init_silent_updater();
+    if !cfg!(windows) {
+        init_silent_updater();
+    }
 
     let _ = futures::join!(
         core_init,

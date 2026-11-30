@@ -8,12 +8,16 @@ use std::{
 };
 use tauri::Manager as _;
 
-#[cfg(not(debug_assertions))]
+#[cfg(all(not(debug_assertions), windows))]
+pub static APP_ID: &str = "io.github.johnson-tang2019.absclash";
+#[cfg(all(not(debug_assertions), not(windows)))]
 pub static APP_ID: &str = "io.github.clash-verge-rev.clash-verge-rev";
 #[cfg(not(debug_assertions))]
 pub static BACKUP_DIR: &str = "clash-verge-rev-backup";
 
-#[cfg(debug_assertions)]
+#[cfg(all(debug_assertions, windows))]
+pub static APP_ID: &str = "io.github.johnson-tang2019.absclash.dev";
+#[cfg(all(debug_assertions, not(windows)))]
 pub static APP_ID: &str = "io.github.clash-verge-rev.clash-verge-rev.dev";
 #[cfg(debug_assertions)]
 pub static BACKUP_DIR: &str = "clash-verge-rev-backup-dev";

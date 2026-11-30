@@ -350,7 +350,7 @@ impl Tray {
         let reassembled_version = *TOOLTIP_VERSION;
 
         let tooltip = format!(
-            "Clash Verge {}\n{}: {}\n{}: {}\n{}: {}",
+            "AbsClash {}\n{}: {}\n{}: {}\n{}: {}",
             reassembled_version,
             sys_proxy_text,
             switch_str(system_proxy),
