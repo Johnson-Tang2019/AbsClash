@@ -92,9 +92,17 @@ export const WindowControls = () => {
             onClick={toggleMaximize}
           >
             {maximized ? (
-              <FilterNone fontSize="inherit" color="inherit" />
+              <FilterNone
+                className="motion-status-glyph"
+                fontSize="inherit"
+                color="inherit"
+              />
             ) : (
-              <CropSquare fontSize="inherit" color="inherit" />
+              <CropSquare
+                className="motion-status-glyph"
+                fontSize="inherit"
+                color="inherit"
+              />
             )}
           </IconButton>
         </>
@@ -112,9 +120,17 @@ export const WindowControls = () => {
             onClick={toggleMaximize}
           >
             {maximized ? (
-              <FilterNone fontSize="inherit" color="inherit" />
+              <FilterNone
+                className="motion-status-glyph"
+                fontSize="inherit"
+                color="inherit"
+              />
             ) : (
-              <CropSquare fontSize="inherit" color="inherit" />
+              <CropSquare
+                className="motion-status-glyph"
+                fontSize="inherit"
+                color="inherit"
+              />
             )}
           </IconButton>
           <IconButton
@@ -139,9 +155,17 @@ export const WindowControls = () => {
             onClick={toggleMaximize}
           >
             {maximized ? (
-              <FilterNone fontSize="inherit" color="inherit" />
+              <FilterNone
+                className="motion-status-glyph"
+                fontSize="inherit"
+                color="inherit"
+              />
             ) : (
-              <CropSquare fontSize="inherit" color="inherit" />
+              <CropSquare
+                className="motion-status-glyph"
+                fontSize="inherit"
+                color="inherit"
+              />
             )}
           </IconButton>
           <IconButton

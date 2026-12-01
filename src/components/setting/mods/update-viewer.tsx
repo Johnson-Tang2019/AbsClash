@@ -261,15 +261,8 @@ export function UpdateViewer({ ref }: { ref?: Ref<UpdateViewerRef> }) {
   const updateInfo =
     refreshedUpdate === undefined ? detectedUpdate : refreshedUpdate
 
-  const [download, setDownload] = useState({
-    downloaded: 0,
-    total: 0,
-  })
-  const { downloaded, total } = download
-
-  // Install cannot be cancelled; only the download can.
-  const [installing, setInstalling] = useState(false)
-
+  const { downloaded, total } = updateState ?? { downloaded: 0, total: 0 }
+  const installing = updateState?.phase === 'installing'
   const progress = total <= 0 ? 0 : Math.min((downloaded / total) * 100, 100)
 
   useImperativeHandle(ref, () => ({
@@ -309,24 +302,38 @@ export function UpdateViewer({ ref }: { ref?: Ref<UpdateViewerRef> }) {
   const onUpdate = useLockFn(async () => {
     if (!updateInfo?.body) return
     if (updateState) return
-    setUpdateState(true)
-    setDownload({ downloaded: 0, total: 0 })
+    setUpdateState({ phase: 'downloading', downloaded: 0, total: 0 })
 
     const onDownloadEvent = (event: DownloadEvent) => {
       if (event.event === 'Started') {
-        setDownload({ downloaded: 0, total: event.data.contentLength ?? 0 })
+        setUpdateState(
+          (current) =>
+            current && {
+              ...current,
+              downloaded: 0,
+              total: event.data.contentLength ?? 0,
+            },
+        )
       } else if (event.event === 'Progress') {
-        setDownload((prev) => ({
-          ...prev,
-          downloaded: prev.downloaded + event.data.chunkLength,
-        }))
+        setUpdateState(
+          (prev) =>
+            prev && {
+              ...prev,
+              downloaded: prev.downloaded + event.data.chunkLength,
+            },
+        )
       } else if (event.event === 'Finished') {
-        setDownload((prev) => ({
-          ...prev,
-          total: prev.total || prev.downloaded,
-        }))
+        setUpdateState(
+          (prev) =>
+            prev && {
+              ...prev,
+              total: prev.total || prev.downloaded,
+            },
+        )
       } else if (event.event === 'Installing') {
-        setInstalling(true)
+        setUpdateState(
+          (current) => current && { ...current, phase: 'installing' },
+        )
       }
     }
 
@@ -358,9 +365,7 @@ export function UpdateViewer({ ref }: { ref?: Ref<UpdateViewerRef> }) {
     } catch (err: any) {
       showNotice.error(err)
     } finally {
-      setUpdateState(false)
-      setDownload({ downloaded: 0, total: 0 })
-      setInstalling(false)
+      setUpdateState(null)
     }
   })
 
@@ -556,6 +561,7 @@ export function UpdateViewer({ ref }: { ref?: Ref<UpdateViewerRef> }) {
       </Box>
       {updateState && (
         <LinearProgress
+          className="motion-state-entry"
           variant={total > 0 && !installing ? 'determinate' : 'indeterminate'}
           value={progress}
           sx={{ mt: 1 }}

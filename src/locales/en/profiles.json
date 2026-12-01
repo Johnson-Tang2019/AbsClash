@@ -217,5 +217,25 @@
     "qrViewer": {
       "title": "Subscription QR Code"
     }
+  },
+  "motion": {
+    "scan": "Scan subscription QR code",
+    "camera": "Use camera",
+    "stop": "Stop scanning",
+    "image": "Open QR image",
+    "useLink": "Use this link",
+    "phases": {
+      "ready": "Scan with your camera or open a local QR image.",
+      "requesting": "Opening camera…",
+      "camera": "Place the QR code inside the frame.",
+      "image": "Reading image…",
+      "found": "Subscription link found. You can fill the import field with it."
+    },
+    "errors": {
+      "cameraError": "The camera is unavailable. You can open a local image instead.",
+      "imageError": "Could not read this image.",
+      "noCode": "No QR code was found in the image.",
+      "invalidLink": "The code does not contain a valid HTTP or HTTPS subscription link."
+    }
   }
 }

@@ -217,5 +217,25 @@
     "qrViewer": {
       "title": "订阅二维码"
     }
+  },
+  "motion": {
+    "scan": "扫描订阅二维码",
+    "camera": "使用摄像头",
+    "stop": "停止扫描",
+    "image": "打开二维码图片",
+    "useLink": "使用此链接",
+    "phases": {
+      "ready": "使用摄像头扫描，或打开本地二维码图片。",
+      "requesting": "正在打开摄像头…",
+      "camera": "将二维码放在扫描框内。",
+      "image": "正在识别图片…",
+      "found": "已识别订阅链接，可以回填到导入框。"
+    },
+    "errors": {
+      "cameraError": "无法使用摄像头。可以改用本地图片。",
+      "imageError": "无法读取这张图片。",
+      "noCode": "图片中未识别到二维码。",
+      "invalidLink": "二维码里没有有效的 HTTP 或 HTTPS 订阅链接。"
+    }
   }
 }

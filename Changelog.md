@@ -21,6 +21,14 @@
        scripts-workflow/group_platforms.sh regroups, --check verifies
      HTML comments are stripped by the update dialog's sanitizer and hidden on
      GitHub, so they never reach users. -->
+## v2.6.1
+
+- 新增首页卡片拖放和键盘排序，以及显示内核与更新进度的实时状态卡组
+- 新增浅色、深色主题与页面过渡预览，可选淡入或滑入
+- 新增通过摄像头或本地二维码图片回填订阅链接的功能
+- 优化出口刷新、测速、内存详情和窗口按钮动效，支持系统的「减少动态效果」
+- 更新 AbsClash 的浅粉色应用图标和托盘图标
+
 ## v2.6.0
 
 - **Mihomo 内核升级至 v1.19.34**

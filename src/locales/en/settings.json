@@ -722,5 +722,19 @@
     "back": "Back to results",
     "results": "Search results",
     "empty": "No settings found"
+  },
+  "motion": {
+    "animation": "Page animation",
+    "fade": "Fade",
+    "slide": "Slide",
+    "preview": "Theme and motion preview",
+    "light": "Light",
+    "dark": "Dark",
+    "overview": "Overview",
+    "proxy": "Proxy",
+    "activity": "Notifications",
+    "enabled": "On",
+    "disabled": "Off",
+    "exampleNotice": "This is a sample notification"
   }
 }

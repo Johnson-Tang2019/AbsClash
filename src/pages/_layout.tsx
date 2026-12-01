@@ -1,8 +1,13 @@
 import { Paper, ThemeProvider } from '@mui/material'
 import dayjs from 'dayjs'
 import relativeTime from 'dayjs/plugin/relativeTime'
-import { useCallback, useEffect, useMemo } from 'react'
-import { Outlet, useNavigate } from 'react-router'
+import { type TouchEvent, useCallback, useEffect, useMemo, useRef } from 'react'
+import {
+  Outlet,
+  useLocation,
+  useNavigate,
+  useNavigationType,
+} from 'react-router'
 
 import { BaseErrorBoundary } from '@/components/base'
 import { LayoutSidebar } from '@/components/layout/layout-sidebar'
@@ -20,12 +25,14 @@ import { useEventBus } from '@/services/bus'
 import { handleNoticeMessage } from '@/services/notice-handlers'
 import { useThemeMode } from '@/services/states'
 import getSystem from '@/utils/get-system'
+import { usePageMotion } from '@/utils/motion'
 
 import {
   useCustomTheme,
   useLoadingOverlay,
   usePendingFailures,
 } from './_layout/hooks'
+import { navigationItems } from './_navigation-meta'
 
 import 'dayjs/locale/ru'
 import 'dayjs/locale/zh-cn'
@@ -33,16 +40,69 @@ import 'dayjs/locale/zh-cn'
 dayjs.extend(relativeTime)
 
 const OS = getSystem()
+const defaultPages: string[] = Object.values(navigationItems).map(
+  ({ path }) => path,
+)
 
 const Layout = () => {
   const mode = useThemeMode()
-  const isDark = mode !== 'light'
+  const [pageMotion] = usePageMotion()
   const { theme } = useCustomTheme()
   const { verge } = useVerge()
   const { language } = verge ?? {}
   const navCollapsed = verge?.collapse_navbar ?? false
   const { switchLanguage } = useI18n()
   const navigate = useNavigate()
+  const { pathname } = useLocation()
+  const navigationType = useNavigationType()
+  const touchStartRef = useRef<{ x: number; y: number; id: number } | null>(
+    null,
+  )
+
+  const beginPageSwipe = (event: TouchEvent<HTMLDivElement>) => {
+    touchStartRef.current = null
+    if (
+      OS !== 'windows' ||
+      event.touches.length !== 1 ||
+      !(event.target instanceof Element)
+    )
+      return
+    if (
+      !event.target.closest('.base-page > header') ||
+      event.target.closest('button, a, input, select, [role="button"]')
+    )
+      return
+    const touch = event.touches[0]
+    touchStartRef.current = {
+      x: touch.clientX,
+      y: touch.clientY,
+      id: touch.identifier,
+    }
+  }
+
+  const endPageSwipe = (event: TouchEvent<HTMLDivElement>) => {
+    const start = touchStartRef.current
+    touchStartRef.current = null
+    if (!start) return
+    const touch = Array.from(event.changedTouches).find(
+      ({ identifier }) => identifier === start.id,
+    )
+    if (!touch) return
+    const delta = touch.clientX - start.x
+    if (
+      Math.abs(delta) < 64 ||
+      Math.abs(delta) < Math.abs(touch.clientY - start.y) * 1.5
+    )
+      return
+    const rtl = getComputedStyle(event.currentTarget).direction === 'rtl'
+    const pages = [
+      ...new Set([...(verge?.menu_order ?? []), ...defaultPages]),
+    ].filter((page) => defaultPages.includes(page))
+    const index = pages.indexOf(pathname)
+    const step = (delta < 0 ? 1 : -1) * (rtl ? -1 : 1)
+    if (index >= 0 && pages[index + step]) void navigate(pages[index + step])
+  }
+
   const themeReady = useMemo(() => Boolean(theme), [theme])
   const { decorated } = useWindowDecorations()
 
@@ -143,11 +203,22 @@ const Layout = () => {
         {customTitlebar}
 
         <div className="layout-content">
-          <LayoutSidebar isDark={isDark} isCollapsed={navCollapsed} />
+          <LayoutSidebar isCollapsed={navCollapsed} />
 
           <div className="layout-content__right">
             <div className="the-bar"></div>
-            <div className="the-content">
+            <div
+              className="the-content"
+              data-page-motion={pageMotion}
+              data-page-direction={
+                navigationType === 'POP' ? 'back' : 'forward'
+              }
+              onTouchStart={beginPageSwipe}
+              onTouchEnd={endPageSwipe}
+              onTouchCancel={() => {
+                touchStartRef.current = null
+              }}
+            >
               <BaseErrorBoundary>
                 <Outlet />
               </BaseErrorBoundary>

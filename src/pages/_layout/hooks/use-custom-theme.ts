@@ -1,4 +1,11 @@
-import { alpha, createTheme, Theme as MuiTheme, Shadows } from '@mui/material'
+import {
+  alpha,
+  createTheme,
+  Grow,
+  Theme as MuiTheme,
+  Shadows,
+  useMediaQuery,
+} from '@mui/material'
 import {
   getCurrentWebviewWindow,
   WebviewWindow,
@@ -10,6 +17,7 @@ import { useVerge } from '@/hooks/use-verge'
 import { defaultDarkTheme, defaultTheme } from '@/pages/_theme'
 import { useSetThemeMode, useThemeMode } from '@/services/states'
 import getSystem from '@/utils/get-system'
+import { reducedMotionQuery } from '@/utils/motion'
 
 const CSS_INJECTION_SCOPE_ROOT = '[data-css-injection-root]'
 const CSS_INJECTION_SCOPE_LIMIT =
@@ -71,6 +79,7 @@ export const useCustomTheme = () => {
   const { verge } = useVerge()
   const { theme_mode, theme_setting } = verge ?? {}
   const mode = useThemeMode()
+  const reduceMotion = useMediaQuery(reducedMotionQuery)
   const setMode = useSetThemeMode()
   const userBackgroundImage = theme_setting?.background_image || ''
   const hasUserBackground = !!userBackgroundImage
@@ -207,6 +216,26 @@ export const useCustomTheme = () => {
     }
 
     muiTheme = createTheme(muiTheme, {
+      transitions: {
+        easing: { easeInOut: 'cubic-bezier(0.2, 0.75, 0.25, 1)' },
+        duration: reduceMotion
+          ? {
+              shortest: 0,
+              shorter: 0,
+              short: 0,
+              standard: 0,
+              complex: 0,
+              enteringScreen: 0,
+              leavingScreen: 0,
+            }
+          : {
+              shorter: 150,
+              short: 180,
+              standard: 230,
+              enteringScreen: 230,
+              leavingScreen: 160,
+            },
+      },
       components: {
         MuiButton: {
           styleOverrides: {
@@ -221,6 +250,7 @@ export const useCustomTheme = () => {
           styleOverrides: { root: { borderRadius: 14 } },
         },
         MuiDialog: {
+          defaultProps: { slots: { transition: Grow } },
           styleOverrides: { paper: { borderRadius: 24 } },
         },
         MuiMenu: {
@@ -340,7 +370,13 @@ export const useCustomTheme = () => {
     }
 
     return muiTheme
-  }, [mode, theme_setting, userBackgroundImage, hasUserBackground])
+  }, [
+    mode,
+    theme_setting,
+    userBackgroundImage,
+    hasUserBackground,
+    reduceMotion,
+  ])
 
   useEffect(() => {
     const id = setTimeout(() => {

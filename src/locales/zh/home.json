@@ -18,6 +18,7 @@
         "proxyMode": "代理模式卡",
         "traffic": "流量统计卡",
         "tests": "网站测试卡",
+        "liveStatus": "实时状态",
         "ip": "IP 信息卡",
         "clashInfo": "Clash 信息卡",
         "systemInfo": "系统信息卡"
@@ -154,6 +155,32 @@
         "global": "所有流量均通过代理服务器，适用于需要全局科学上网的场景",
         "direct": "所有流量不经过代理节点，但经过 Clash 内核转发连接目标服务器，适用于需要通过内核进行分流的特定场景"
       }
+    }
+  },
+  "motion": {
+    "memoryDetails": "内存详情",
+    "memoryLimit": "内存上限",
+    "memoryUnavailable": "暂无数据",
+    "dashboard": "编辑首页卡片",
+    "reorder": "拖动 {{name}}",
+    "moveUp": "上移 {{name}}",
+    "moveDown": "下移 {{name}}",
+    "resetOrder": "恢复默认顺序",
+    "statusDeck": "实时状态",
+    "core": "内核",
+    "updates": "更新",
+    "viewUpdate": "查看更新",
+    "states": {
+      "loading": "正在读取内核状态…",
+      "starting": "内核正在切换…",
+      "offline": "内核未运行",
+      "online": "内核运行中",
+      "downloading": "正在下载更新…",
+      "installing": "正在安装更新…",
+      "checking": "正在检查更新…",
+      "available": "检测到新版",
+      "current": "已是最新版",
+      "unchecked": "尚未检查更新"
     }
   }
 }

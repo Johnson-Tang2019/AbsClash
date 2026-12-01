@@ -15,6 +15,7 @@ import RuleItem from '@/components/rule/rule-item'
 import { usePageSearch } from '@/hooks/use-page-search'
 import { useVisibility } from '@/hooks/use-visibility'
 import { useAppRefreshers, useRulesData } from '@/providers/app-data-context'
+import { getAnimatedScrollBehavior } from '@/utils/motion'
 
 const RulesPage = () => {
   const { t } = useTranslation()
@@ -46,7 +47,10 @@ const RulesPage = () => {
   }, [])
 
   const scrollToTop = () => {
-    virtuosoRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
+    virtuosoRef.current?.scrollTo({
+      top: 0,
+      behavior: getAnimatedScrollBehavior(),
+    })
   }
 
   return (

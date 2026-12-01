@@ -4,14 +4,19 @@ import {
   CloudDownloadRounded,
   CloudUploadRounded,
   ErrorOutlineRounded,
+  ExpandMoreRounded,
   LinkRounded,
   MemoryRounded,
 } from '@mui/icons-material'
 import {
+  Accordion,
+  AccordionDetails,
+  AccordionSummary,
   Alert,
   Box,
   Button,
   Grid,
+  LinearProgress,
   PaletteColor,
   Paper,
   Typography,
@@ -310,6 +315,22 @@ export const EnhancedTrafficStats = () => {
     return cards
   }, [t, parsedData, displayMemory])
 
+  const memoryUsed = memory?.inuse
+  const memoryLimit = memory?.oslimit
+  const memoryRatio =
+    memoryUsed != null &&
+    memoryLimit != null &&
+    Number.isFinite(memoryUsed) &&
+    Number.isFinite(memoryLimit) &&
+    memoryUsed > 0 &&
+    memoryLimit > 0
+      ? Math.min(100, (memoryUsed / memoryLimit) * 100)
+      : null
+  const memoryLabel = (value?: number) =>
+    value != null && Number.isFinite(value) && value > 0
+      ? parseTraffic(value).join(' ')
+      : t('home.motion.memoryUnavailable')
+
   return (
     <ErrorBoundary
       FallbackComponent={TrafficFallback}
@@ -330,6 +351,56 @@ export const EnhancedTrafficStats = () => {
             <CompactStatCard {...card} />
           </Grid>
         ))}
+        {displayMemory && (
+          <Grid size={{ xs: 8, md: 12 }}>
+            <Accordion
+              disableGutters
+              elevation={0}
+              sx={{
+                border: '1px solid',
+                borderColor: 'divider',
+                borderRadius: 2,
+                '&::before': { display: 'none' },
+              }}
+            >
+              <AccordionSummary
+                id="home-memory-heading"
+                aria-controls="home-memory-details"
+                expandIcon={<ExpandMoreRounded />}
+              >
+                <Typography variant="body2">
+                  {t('home.motion.memoryDetails')}
+                </Typography>
+              </AccordionSummary>
+              <AccordionDetails sx={{ pt: 0 }}>
+                <Box
+                  component="dl"
+                  sx={{
+                    m: 0,
+                    display: 'grid',
+                    gridTemplateColumns: '1fr auto',
+                    gap: 0.75,
+                    fontSize: 13,
+                    '& dd': { m: 0, fontVariantNumeric: 'tabular-nums' },
+                  }}
+                >
+                  <dt>{t('home.components.traffic.metrics.memoryUsage')}</dt>
+                  <dd>{memoryLabel(memoryUsed)}</dd>
+                  <dt>{t('home.motion.memoryLimit')}</dt>
+                  <dd>{memoryLabel(memoryLimit)}</dd>
+                </Box>
+                {memoryRatio !== null && (
+                  <LinearProgress
+                    aria-label={t('home.motion.memoryDetails')}
+                    variant="determinate"
+                    value={memoryRatio}
+                    sx={{ mt: 1.25, borderRadius: 1 }}
+                  />
+                )}
+              </AccordionDetails>
+            </Accordion>
+          </Grid>
+        )}
       </Grid>
     </ErrorBoundary>
   )

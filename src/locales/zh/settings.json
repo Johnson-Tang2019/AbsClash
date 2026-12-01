@@ -722,5 +722,19 @@
     "back": "返回结果",
     "results": "搜索结果",
     "empty": "未找到设置"
+  },
+  "motion": {
+    "animation": "页面动画",
+    "fade": "淡入",
+    "slide": "滑入",
+    "preview": "主题与动效预览",
+    "light": "浅色",
+    "dark": "深色",
+    "overview": "概览",
+    "proxy": "代理",
+    "activity": "通知",
+    "enabled": "已开启",
+    "disabled": "已关闭",
+    "exampleNotice": "这是一条预览通知"
   }
 }

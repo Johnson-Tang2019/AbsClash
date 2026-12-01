@@ -1,0 +1,235 @@
+:root {
+  --motion-quick: 150ms;
+  --motion-standard: 230ms;
+  --motion-ease: cubic-bezier(0.2, 0.75, 0.25, 1);
+}
+
+@keyframes absclash-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes absclash-rise-in {
+  from { opacity: 0.35; translate: 0 6px; }
+  to { opacity: 1; translate: 0 0; }
+}
+
+@keyframes absclash-expand-in {
+  from { opacity: 0; scale: 0.96 0.88; }
+  to { opacity: 1; scale: 1; }
+}
+
+@keyframes absclash-unfold-in {
+  from { opacity: 0; clip-path: inset(0 0 80% 0); }
+  to { opacity: 1; clip-path: inset(0); }
+}
+
+[aria-expanded='true'] .motion-chevron { rotate: 180deg; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .base-page > header,
+  .motion-value {
+    animation: absclash-rise-in var(--motion-quick) var(--motion-ease) backwards;
+  }
+
+  .base-page .base-content {
+    animation: absclash-fade-in var(--motion-standard) var(--motion-ease) backwards;
+  }
+
+  .motion-dashboard > .MuiGrid-root {
+    animation: absclash-rise-in var(--motion-standard) var(--motion-ease) backwards;
+  }
+
+  .motion-dashboard > .MuiGrid-root:nth-child(2) { animation-delay: 24ms; }
+  .motion-dashboard > .MuiGrid-root:nth-child(3) { animation-delay: 48ms; }
+  .motion-dashboard > .MuiGrid-root:nth-child(n+4) { animation-delay: 64ms; }
+
+  .motion-search,
+  .motion-overlay,
+  .MuiSnackbar-root > .MuiAlert-root {
+    animation: absclash-expand-in var(--motion-standard) var(--motion-ease) backwards;
+  }
+
+  .motion-search { transform-origin: left center; }
+  [dir='rtl'] .motion-search { transform-origin: right center; }
+
+  .motion-unfold-row {
+    animation: absclash-unfold-in var(--motion-standard) var(--motion-ease);
+  }
+
+  .layout .the-logo img,
+  .layout .MuiListItemButton-root .MuiListItemIcon-root {
+    transition: scale var(--motion-quick) var(--motion-ease);
+  }
+
+  .layout .MuiListItemButton-root.Mui-selected .MuiListItemIcon-root { scale: 1.09; }
+
+  .layout .the-content :is(.MuiButton-root, .MuiIconButton-root, .MuiToggleButton-root):active:not(:disabled),
+  .MuiDialog-paper :is(.MuiButton-root, .MuiIconButton-root):active:not(:disabled) {
+    scale: 0.96;
+  }
+
+  .motion-chevron {
+    transition: rotate var(--motion-standard) var(--motion-ease);
+  }
+
+  .layout-content__left {
+    transition: flex-basis var(--motion-standard) var(--motion-ease), width var(--motion-standard) var(--motion-ease);
+  }
+
+  body,
+  .layout .base-container,
+  .layout .base-container > section {
+    transition: background-color var(--motion-standard) var(--motion-ease), color var(--motion-standard) var(--motion-ease);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :is(#root, .MuiModal-root, .MuiPopper-root, .MuiSnackbar-root),
+  :is(#root, .MuiModal-root, .MuiPopper-root, .MuiSnackbar-root) *,
+  :is(#root, .MuiModal-root, .MuiPopper-root, .MuiSnackbar-root) *::before,
+  :is(#root, .MuiModal-root, .MuiPopper-root, .MuiSnackbar-root) *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+.motion-page-panel {
+  touch-action: pan-y;
+  cursor: grab;
+}
+
+.motion-page-panel:active { cursor: grabbing; }
+
+.motion-deck {
+  --deck-surface: color-mix(in srgb, currentColor 9%, transparent);
+  padding-bottom: 9px;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+}
+
+.motion-deck::before,
+.motion-deck::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  border-radius: 10px;
+  background: var(--deck-surface);
+  height: 22px;
+  inset-inline: 8px;
+  bottom: 4px;
+}
+
+.motion-deck::before { inset-inline: 18px; bottom: 0; }
+
+.motion-scan-frame {
+  position: relative;
+  width: 126px;
+  height: 126px;
+  display: grid;
+  place-items: center;
+  border: 2px solid currentColor;
+  border-radius: 12px;
+  overflow: hidden;
+  background: color-mix(in srgb, currentColor 7%, transparent);
+}
+
+.motion-scan-line {
+  position: absolute;
+  inset-inline: 6px;
+  top: 50%;
+  height: 2px;
+  border-radius: 2px;
+  background: currentColor;
+  box-shadow: 0 0 10px currentColor;
+}
+
+@keyframes absclash-scan-sweep {
+  from { translate: 0 -53px; opacity: 0.55; }
+  to { translate: 0 53px; opacity: 1; }
+}
+
+.motion-edit-card { position: relative; }
+
+.motion-edit-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--motion-card-outline);
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+@keyframes absclash-card-sway {
+  from { rotate: -0.38deg; }
+  to { rotate: 0.38deg; }
+}
+
+@keyframes absclash-page-slide {
+  from { opacity: 0.45; translate: var(--motion-slide-offset, 16px) 0; }
+  to { opacity: 1; translate: 0 0; }
+}
+
+@keyframes absclash-glyph-pop {
+  from { opacity: 0.3; scale: 0.75; }
+  70% { opacity: 1; scale: 1.09; }
+  to { scale: 1; }
+}
+
+@keyframes absclash-spin {
+  to { rotate: 360deg; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .motion-page-panel { animation: absclash-page-slide var(--motion-standard) var(--motion-ease); }
+  .motion-page-panel[data-direction='back'] { --motion-slide-offset: -16px; }
+  [dir='rtl'] .motion-page-panel { --motion-slide-offset: -16px; }
+  [dir='rtl'] .motion-page-panel[data-direction='back'] { --motion-slide-offset: 16px; }
+  .motion-page-panel:active { animation: none; }
+
+  .motion-status-glyph { animation: absclash-glyph-pop 260ms var(--motion-ease); }
+  .motion-status-busy svg { animation: absclash-spin 1.25s linear infinite; }
+  .motion-state-entry { animation: absclash-rise-in var(--motion-quick) var(--motion-ease); }
+
+  .motion-edit-card::before { animation: absclash-card-sway 0.92s ease-in-out infinite alternate; }
+  .MuiStack-root > :nth-of-type(even) > .motion-edit-card::before { animation-delay: -0.46s; }
+  [data-dnd-dragging] .motion-edit-card::before,
+  .motion-edit-card:is(:hover, :focus-within)::before { animation: none; }
+
+  .motion-scan-line { animation: absclash-scan-sweep 1.35s ease-in-out infinite alternate; }
+  .motion-theme-preview,
+  .motion-theme-preview .MuiLinearProgress-bar,
+  .motion-theme-preview .MuiTabs-indicator {
+    transition: background-color var(--motion-standard) var(--motion-ease),
+      color var(--motion-standard) var(--motion-ease);
+  }
+  .motion-theme-preview .MuiTabs-indicator {
+    transition: background-color var(--motion-standard) var(--motion-ease),
+      width var(--motion-standard) var(--motion-ease), inset-inline-start var(--motion-standard) var(--motion-ease),
+      left var(--motion-standard) var(--motion-ease), right var(--motion-standard) var(--motion-ease);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .motion-page-panel[data-motion='fade'] { animation-name: absclash-fade-in; }
+  .the-content[data-page-motion='slide'] .base-page .base-content {
+    animation-name: absclash-page-slide;
+  }
+  .the-content[data-page-motion='slide']:dir(rtl) { --motion-slide-offset: -16px; }
+}
+
+.windows .base-page > header { touch-action: pan-y; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .the-content[data-page-motion='slide'][data-page-direction='back'] { --motion-slide-offset: -16px; }
+  .the-content[data-page-motion='slide'][data-page-direction='back']:dir(rtl) { --motion-slide-offset: 16px; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .motion-delay-spinner { animation: absclash-spin 950ms var(--motion-ease) infinite; }
+}

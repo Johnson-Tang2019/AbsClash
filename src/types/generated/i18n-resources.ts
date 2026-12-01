@@ -204,6 +204,32 @@ export interface TranslationResources {
           unknownTime: string
         }
       }
+      motion: {
+        core: string
+        dashboard: string
+        memoryDetails: string
+        memoryLimit: string
+        memoryUnavailable: string
+        moveDown: string
+        moveUp: string
+        reorder: string
+        resetOrder: string
+        states: {
+          available: string
+          checking: string
+          current: string
+          downloading: string
+          installing: string
+          loading: string
+          offline: string
+          online: string
+          starting: string
+          unchecked: string
+        }
+        statusDeck: string
+        updates: string
+        viewUpdate: string
+      }
       page: {
         cards: {
           networkSettings: string
@@ -215,6 +241,7 @@ export interface TranslationResources {
             clashInfo: string
             currentProxy: string
             ip: string
+            liveStatus: string
             network: string
             profile: string
             proxyMode: string
@@ -460,6 +487,26 @@ export interface TranslationResources {
         qrViewer: {
           title: string
         }
+      }
+      motion: {
+        camera: string
+        errors: {
+          cameraError: string
+          imageError: string
+          invalidLink: string
+          noCode: string
+        }
+        image: string
+        phases: {
+          camera: string
+          found: string
+          image: string
+          ready: string
+          requesting: string
+        }
+        scan: string
+        stop: string
+        useLink: string
       }
       page: {
         actions: {
@@ -1281,6 +1328,20 @@ export interface TranslationResources {
           }
           title: string
         }
+      }
+      motion: {
+        activity: string
+        animation: string
+        dark: string
+        disabled: string
+        enabled: string
+        exampleNotice: string
+        fade: string
+        light: string
+        overview: string
+        preview: string
+        proxy: string
+        slide: string
       }
       page: {
         actions: {

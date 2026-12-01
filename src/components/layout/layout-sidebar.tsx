@@ -1,11 +1,9 @@
 import { DragDropProvider, KeyboardSensor, PointerSensor } from '@dnd-kit/react'
-import { Box, List, Menu, MenuItem, SvgIcon } from '@mui/material'
+import { Box, List, Menu, MenuItem, Typography } from '@mui/material'
 import { useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import iconDark from '@/assets/image/icon_dark.svg?react'
-import iconLight from '@/assets/image/icon_light.svg?react'
-import LogoSvg from '@/assets/image/logo.svg?react'
+import absclashIcon from '@/assets/image/absclash.png'
 import { useVerge } from '@/hooks/use-verge'
 import { useNavMenuOrder } from '@/pages/_layout/hooks'
 import { navItems } from '@/pages/_navigation'
@@ -19,14 +17,13 @@ import { UpdateButton } from './update-button'
 type MenuContextPosition = { top: number; left: number }
 
 interface LayoutSidebarProps {
-  isDark: boolean
   isCollapsed: boolean
 }
 
 const SENSORS = [PointerSensor, KeyboardSensor]
 
 export const LayoutSidebar = (props: LayoutSidebarProps) => {
-  const { isDark, isCollapsed } = props
+  const { isCollapsed } = props
   const { t } = useTranslation()
   const { verge, mutateVerge, patchVerge } = useVerge()
   const [menuUnlocked, setMenuUnlocked] = useState(false)
@@ -127,21 +124,26 @@ export const LayoutSidebar = (props: LayoutSidebarProps) => {
           style={{
             height: '27px',
             display: 'flex',
-            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: '7px',
           }}
         >
-          <SvgIcon
-            component={isDark ? iconDark : iconLight}
-            style={{
-              height: '36px',
-              width: '36px',
-              marginTop: '-3px',
-              marginRight: '5px',
-              marginLeft: '-3px',
-            }}
-            inheritViewBox
+          <Box
+            component="img"
+            src={absclashIcon}
+            alt=""
+            width={34}
+            height={34}
+            data-tauri-drag-region="true"
+            sx={{ flexShrink: 0 }}
           />
-          <LogoSvg fill={isDark ? 'white' : 'black'} />
+          <Typography
+            className="the-logo__name"
+            data-tauri-drag-region="true"
+            sx={{ fontSize: 19, fontWeight: 750, lineHeight: 1 }}
+          >
+            AbsClash
+          </Typography>
         </div>
         <UpdateButton className="the-newbtn" />
       </div>

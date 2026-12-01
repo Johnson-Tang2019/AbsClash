@@ -79,6 +79,7 @@ export const ClashModeCard = () => {
 
   const resolvedMode = controllerMode ?? fallbackMode
   const currentMode = optimisticMode ?? resolvedMode
+  const selectedModeIndex = currentMode ? CLASH_MODES.indexOf(currentMode) : 0
 
   const modeDescription = currentMode
     ? t(MODE_META[currentMode].description)
@@ -120,12 +121,13 @@ export const ClashModeCard = () => {
     alignItems: 'center',
     justifyContent: 'center',
     gap: 0.75,
-    bgcolor: mode === currentMode ? 'primary.main' : 'action.hover',
+    bgcolor: mode === currentMode ? 'transparent' : 'action.hover',
     color: mode === currentMode ? 'primary.contrastText' : 'text.secondary',
     borderRadius: '24px',
+    zIndex: 1,
     transition: 'background-color 0.2s ease, color 0.2s ease',
     '&:hover': {
-      bgcolor: mode === currentMode ? 'primary.main' : 'action.selected',
+      bgcolor: mode === currentMode ? 'transparent' : 'action.selected',
     },
   })
 
@@ -144,15 +146,29 @@ export const ClashModeCard = () => {
         role="group"
         aria-label={t('home.page.cards.proxyMode')}
         direction="row"
-        spacing={1}
         sx={{
           display: 'flex',
           justifyContent: 'center',
           py: 1,
+          gap: 1,
           position: 'relative',
           zIndex: 2,
         }}
       >
+        <Box
+          aria-hidden="true"
+          sx={(theme) => ({
+            position: 'absolute',
+            insetBlock: theme.spacing(1),
+            insetInlineStart: `calc(${selectedModeIndex} * ((100% + ${theme.spacing(1)}) / 3))`,
+            width: `calc((100% - ${theme.spacing(2)}) / 3)`,
+            borderRadius: '24px',
+            bgcolor: 'primary.main',
+            opacity: currentMode ? 1 : 0,
+            transition:
+              'inset-inline-start var(--motion-standard) var(--motion-ease), opacity var(--motion-quick)',
+          })}
+        />
         {CLASH_MODES.map((mode) => (
           <Button
             key={mode}
@@ -185,7 +201,13 @@ export const ClashModeCard = () => {
           overflow: 'visible',
         }}
       >
-        <Typography variant="caption" component="div" sx={descriptionStyles}>
+        <Typography
+          key={currentMode ?? 'pending'}
+          className="motion-value"
+          variant="caption"
+          component="div"
+          sx={descriptionStyles}
+        >
           {modeDescription}
         </Typography>
       </Box>

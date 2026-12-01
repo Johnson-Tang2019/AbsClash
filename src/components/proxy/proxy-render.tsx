@@ -1,8 +1,4 @@
-import {
-  ExpandLessRounded,
-  ExpandMoreRounded,
-  InboxRounded,
-} from '@mui/icons-material'
+import { ExpandMoreRounded, InboxRounded } from '@mui/icons-material'
 import {
   alpha,
   Box,
@@ -32,9 +28,10 @@ import type { IRenderItem } from './use-render-list'
 interface RenderProps {
   item: IRenderItem
   stickyed?: boolean
+  reveal?: boolean
   isChainMode?: boolean
   onLocation: (groupName: string) => void
-  onCheckAll: (groupName: string) => void
+  onCheckAll: (groupName: string) => Promise<void>
   onHeadState: (groupName: string, patch: Partial<HeadState>) => void
   onChangeProxy: (
     group: IRenderItem['group'],
@@ -190,6 +187,7 @@ const ProxyGroupHeader = (props: RenderProps) => {
   return (
     <div style={{ padding: '4px 8px' }}>
       <ListItemButton
+        aria-expanded={!!headState?.open}
         dense
         sx={{
           boxShadow:
@@ -213,7 +211,7 @@ const ProxyGroupHeader = (props: RenderProps) => {
           <Box sx={{ display: 'flex', alignItems: 'center', width: '100%' }}>
             {toolsOnLeft ? toolsBlock : nameBlock}
             {toolsOnLeft ? nameBlock : toolsBlock}
-            {headState?.open ? <ExpandLessRounded /> : <ExpandMoreRounded />}
+            <ExpandMoreRounded className="motion-chevron" />
           </Box>
         </Box>
       </ListItemButton>
@@ -243,7 +241,8 @@ const ProxyEmptyRow = () => {
 }
 
 export const ProxyRender = memo(function ProxyRender(props: RenderProps) {
-  const { item, onLocation, onCheckAll, onHeadState, onChangeProxy } = props
+  const { item, reveal, onLocation, onCheckAll, onHeadState, onChangeProxy } =
+    props
   const { type, group, headState, member, memberCol } = item
   const showType = headState?.showType
   const memberColItemsMemo = useMemo(() => {
@@ -279,14 +278,16 @@ export const ProxyRender = memo(function ProxyRender(props: RenderProps) {
 
   if (type === 2) {
     return (
-      <ProxyItem
-        group={group}
-        member={member!.member}
-        selected={group.now === member?.member.ref.name}
-        showType={headState?.showType}
-        sx={{ py: 0, pl: 2 }}
-        onClick={(nextMember) => onChangeProxy(group, nextMember)}
-      />
+      <div className={reveal ? 'motion-unfold-row' : undefined}>
+        <ProxyItem
+          group={group}
+          member={member!.member}
+          selected={group.now === member?.member.ref.name}
+          showType={headState?.showType}
+          sx={{ py: 0, pl: 2 }}
+          onClick={(nextMember) => onChangeProxy(group, nextMember)}
+        />
+      </div>
     )
   }
 
@@ -297,6 +298,7 @@ export const ProxyRender = memo(function ProxyRender(props: RenderProps) {
   if (type === 4) {
     return (
       <Box
+        className={reveal ? 'motion-unfold-row' : undefined}
         sx={{
           height: 56,
           display: 'grid',

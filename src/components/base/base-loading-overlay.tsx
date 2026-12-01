@@ -11,6 +11,7 @@ export const BaseLoadingOverlay: React.FC<BaseLoadingOverlayProps> = ({
 
   return (
     <Box
+      className="motion-overlay"
       sx={{
         position: 'absolute',
         top: 0,

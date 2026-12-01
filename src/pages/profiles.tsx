@@ -13,6 +13,7 @@ import {
   DeleteRounded,
   IndeterminateCheckBoxRounded,
   LocalFireDepartmentRounded,
+  QrCodeScannerRounded,
   RefreshRounded,
   TextSnippetOutlined,
 } from '@mui/icons-material'
@@ -38,6 +39,7 @@ import {
   ProfileViewer,
   type ProfileViewerRef,
 } from '@/components/profile/profile-viewer'
+import { SubscriptionQrDialog } from '@/components/profile/subscription-qr-dialog'
 import { ConfigViewer } from '@/components/setting/mods/config-viewer'
 import { fetchProfilesIntoCache, useProfiles } from '@/hooks/use-profiles'
 import {
@@ -83,6 +85,7 @@ const ProfilePage = () => {
   const { t } = useTranslation()
   const location = useLocation()
   const [url, setUrl] = useState('')
+  const [qrOpen, setQrOpen] = useState(false)
   const [profileDndRevision, setProfileDndRevision] = useState(0)
   const [activatings, setActivatings] = useState<string[]>([])
   const [switchTarget, setSwitchTarget] = useState<string | null>(null)
@@ -883,6 +886,24 @@ const ProfilePage = () => {
             },
           }}
         />
+        <IconButton
+          aria-label={t('profiles.motion.scan')}
+          title={t('profiles.motion.scan')}
+          size="small"
+          disabled={loading}
+          onClick={() => setQrOpen(true)}
+        >
+          <QrCodeScannerRounded fontSize="small" />
+        </IconButton>
+        {qrOpen && (
+          <SubscriptionQrDialog
+            onClose={() => setQrOpen(false)}
+            onAccept={(link) => {
+              setUrl(link)
+              setQrOpen(false)
+            }}
+          />
+        )}
         <Button
           disabled={!url}
           loading={loading}

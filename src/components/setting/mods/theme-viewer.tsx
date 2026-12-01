@@ -17,8 +17,11 @@ import { EditorViewer } from '@/components/profile/editor-viewer'
 import { useVerge } from '@/hooks/use-verge'
 import { defaultDarkTheme, defaultTheme } from '@/pages/_theme'
 import { showNotice } from '@/services/notice-service'
+import { usePageMotion } from '@/utils/motion'
 
 import { useSettingDialog } from '../settings-search-context'
+
+import { ThemeMotionPreview } from './theme-motion-preview'
 
 const textProps = {
   size: 'small',
@@ -37,6 +40,8 @@ export function ThemeViewer(props: { ref?: React.Ref<DialogRef> }) {
   const { verge, patchVerge } = useVerge()
   const { theme_setting } = verge ?? {}
   const [theme, setTheme] = useState(theme_setting || {})
+  const [pageMotion, storePageMotion] = usePageMotion()
+  const [draftMotion, setDraftMotion] = useState(pageMotion)
   // Latest theme ref to avoid stale closures when saving CSS
   const themeRef = useRef(theme)
   useEffect(() => {
@@ -47,6 +52,7 @@ export function ThemeViewer(props: { ref?: React.Ref<DialogRef> }) {
     open: () => {
       setOpen(true)
       setTheme({ ...theme_setting })
+      setDraftMotion(pageMotion)
     },
     close: () => setOpen(false),
   }))
@@ -58,6 +64,7 @@ export function ThemeViewer(props: { ref?: React.Ref<DialogRef> }) {
   const onSave = useLockFn(async () => {
     try {
       await patchVerge({ theme_setting: theme })
+      storePageMotion(draftMotion)
       setOpen(false)
     } catch (err) {
       showNotice.error(err)
@@ -150,6 +157,14 @@ export function ThemeViewer(props: { ref?: React.Ref<DialogRef> }) {
       onOk={onSave}
     >
       <span data-settings-dialog="theme-viewer" />
+      {open && (
+        <ThemeMotionPreview
+          motion={draftMotion}
+          onMotionChange={setDraftMotion}
+          primary={theme.primary_color ?? undefined}
+          secondary={theme.secondary_color ?? undefined}
+        />
+      )}
       <List sx={{ pt: 0 }}>
         {fieldDefinitions.map((field) => renderItem(field.labelKey, field.key))}
 
@@ -207,4 +222,5 @@ const Round = styled('div')(() => ({
   borderRadius: '18px',
   display: 'inline-block',
   marginRight: '8px',
+  transition: 'background-color var(--motion-standard) var(--motion-ease)',
 }))

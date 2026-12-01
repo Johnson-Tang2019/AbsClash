@@ -31,6 +31,7 @@ import {
   type ResolvedProxyMember,
 } from '@/types/proxy-view'
 import { debugLog } from '@/utils/debug'
+import { getAnimatedScrollBehavior, prefersReducedMotion } from '@/utils/motion'
 
 import type { ProxyChainItem } from './proxy-chain-model'
 import { ProxyEmptyState } from './proxy-empty-state'
@@ -113,6 +114,13 @@ function useProxyRenderState(
     onProxies,
     onHeadState: setListHeadState,
   } = useRenderList(mode, isChainMode, activeSelectedGroup)
+  const [unfoldingGroup, setUnfoldingGroup] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (unfoldingGroup === null) return
+    const timeout = window.setTimeout(() => setUnfoldingGroup(null), 260)
+    return () => window.clearTimeout(timeout)
+  }, [unfoldingGroup])
   const scrollPositionKey = useMemo(
     () =>
       isChainMode
@@ -123,7 +131,12 @@ function useProxyRenderState(
 
   const onHeadState = useCallback(
     (groupName: string, patch: Partial<HeadState>) => {
-      if (patch.open) onProxies()
+      if (patch.open) {
+        onProxies()
+        if (!prefersReducedMotion()) setUnfoldingGroup(groupName)
+      } else if (patch.open === false) {
+        setUnfoldingGroup((current) => (current === groupName ? null : current))
+      }
       setListHeadState(groupName, patch)
     },
     [onProxies, setListHeadState],
@@ -195,6 +208,7 @@ function useProxyRenderState(
     renderList,
     onProxies,
     onHeadState,
+    unfoldingGroup,
     setHeadState: setListHeadState,
     handleCheckAll,
     saveScrollPosition,
@@ -230,6 +244,7 @@ function ChainProxyGroups(props: {
   const {
     renderList,
     onHeadState,
+    unfoldingGroup,
     handleCheckAll,
     getScrollPosition,
     saveScrollPosition,
@@ -334,7 +349,7 @@ function ChainProxyGroups(props: {
   const scrollToTop = useCallback(() => {
     parentRef.current?.scrollTo?.({
       top: 0,
-      behavior: 'smooth',
+      behavior: getAnimatedScrollBehavior(),
     })
     scrollTopRef.current = 0
   }, [])
@@ -358,7 +373,7 @@ function ChainProxyGroups(props: {
     if (index >= 0) {
       virtualizer.scrollToIndex(index, {
         align: 'center',
-        behavior: 'smooth',
+        behavior: getAnimatedScrollBehavior(),
       })
     }
   })
@@ -378,6 +393,7 @@ function ChainProxyGroups(props: {
         totalSize={virtualizer.getTotalSize()}
         virtualItems={virtualItems}
         renderList={renderList}
+        unfoldingGroup={unfoldingGroup}
         activeStickyIndex={activeStickyIndex}
         measureElement={virtualizer.measureElement}
         onCheckAll={handleCheckAll}
@@ -398,6 +414,7 @@ function NormalProxyGroups(props: { mode: string }) {
     renderList,
     onProxies,
     onHeadState,
+    unfoldingGroup,
     setHeadState,
     handleCheckAll,
     getScrollPosition,
@@ -534,7 +551,7 @@ function NormalProxyGroups(props: { mode: string }) {
     if (index >= 0) {
       stickyListRef.current?.scrollToIndex(index, {
         align: 'center',
-        behavior: 'smooth',
+        behavior: getAnimatedScrollBehavior(),
       })
     }
   })
@@ -549,7 +566,7 @@ function NormalProxyGroups(props: { mode: string }) {
     if (index >= 0) {
       stickyListRef.current?.scrollToIndex(index, {
         align: 'start',
-        behavior: 'smooth',
+        behavior: getAnimatedScrollBehavior(),
       })
     }
   })
@@ -630,6 +647,7 @@ function NormalProxyGroups(props: { mode: string }) {
     (item: IRenderItem) => (
       <ProxyRender
         key={item.key}
+        reveal={unfoldingGroup === item.group.name}
         item={item}
         onLocation={handleLocation}
         onCheckAll={handleCheckAll}
@@ -637,7 +655,13 @@ function NormalProxyGroups(props: { mode: string }) {
         onChangeProxy={handleChangeProxy}
       />
     ),
-    [handleChangeProxy, handleCheckAll, onHeadState, handleLocation],
+    [
+      handleChangeProxy,
+      handleCheckAll,
+      onHeadState,
+      handleLocation,
+      unfoldingGroup,
+    ],
   )
 
   if (!hasRenderableItems(renderList)) return emptyList

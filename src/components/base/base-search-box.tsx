@@ -202,6 +202,7 @@ export const BaseSearchBox = ({
   return (
     <Tooltip title={effectiveErrorMessage || ''} placement="bottom-start">
       <StyledTextField
+        className="motion-search"
         inputRef={inputRef}
         autoComplete="new-password"
         hiddenLabel

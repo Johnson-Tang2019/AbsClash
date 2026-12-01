@@ -6,21 +6,7 @@ import {
   SettingsOutlined,
   SpeedOutlined,
 } from '@mui/icons-material'
-import {
-  Box,
-  Button,
-  Checkbox,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
-  FormControlLabel,
-  FormGroup,
-  Grid,
-  IconButton,
-  Skeleton,
-  Tooltip,
-} from '@mui/material'
+import { Box, Grid, IconButton, Skeleton, Tooltip } from '@mui/material'
 import { useLockFn } from 'ahooks'
 import { Suspense, lazy, useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -31,7 +17,13 @@ import { ClashModeCard } from '@/components/home/clash-mode-card'
 import { CurrentProxyCard } from '@/components/home/current-proxy-card'
 import { EnhancedCard } from '@/components/home/enhanced-card'
 import { EnhancedTrafficStats } from '@/components/home/enhanced-traffic-stats'
+import {
+  getHomeCardOrder,
+  type HomeCardsSettings,
+} from '@/components/home/home-card-order'
 import { HomeProfileCard } from '@/components/home/home-profile-card'
+import { HomeSettingsDialog } from '@/components/home/home-settings-dialog'
+import { LiveStatusDeck } from '@/components/home/live-status-deck'
 import { OutboundStatusCard } from '@/components/home/outbound-status-card'
 import { ProxyTunCard } from '@/components/home/proxy-tun-card'
 import { useProfiles } from '@/hooks/use-profiles'
@@ -67,23 +59,8 @@ export const preloadHomePageCards = () =>
     preloadSystemInfoCard().catch(() => {}),
   ])
 
-// 定义首页卡片设置接口
-interface HomeCardsSettings {
-  profile: boolean
-  proxy: boolean
-  network: boolean
-  mode: boolean
-  traffic: boolean
-  info: boolean
-  clashinfo: boolean
-  systeminfo: boolean
-  test: boolean
-  ip: boolean
-  [key: string]: boolean
-}
-
 const DEFAULT_HOME_CARDS: HomeCardsSettings = {
-  info: false,
+  status: true,
   profile: true,
   proxy: true,
   network: true,
@@ -95,137 +72,6 @@ const DEFAULT_HOME_CARDS: HomeCardsSettings = {
   ip: true,
 }
 
-const serializeCardFlags = (cards: HomeCardsSettings) =>
-  Object.keys(cards)
-    .sort()
-    .map((key) => `${key}:${cards[key] ? 1 : 0}`)
-    .join('|')
-
-// 首页设置对话框组件接口
-interface HomeSettingsDialogProps {
-  onClose: () => void
-  homeCards: HomeCardsSettings
-}
-
-// 首页设置对话框组件
-const HomeSettingsDialog = ({
-  onClose,
-  homeCards,
-}: HomeSettingsDialogProps) => {
-  const { t } = useTranslation()
-  const [cards, setCards] = useState<HomeCardsSettings>(homeCards)
-  const { patchVerge } = useVerge()
-
-  const handleToggle = (key: string) => {
-    setCards((prev: HomeCardsSettings) => ({
-      ...prev,
-      [key]: !prev[key],
-    }))
-  }
-
-  const handleSave = async () => {
-    await patchVerge({ home_cards: cards })
-    onClose()
-  }
-
-  return (
-    <Dialog open onClose={onClose} maxWidth="xs" fullWidth>
-      <DialogTitle>{t('home.page.settings.title')}</DialogTitle>
-      <DialogContent>
-        <FormGroup>
-          <FormControlLabel
-            control={
-              <Checkbox
-                checked={cards.profile || false}
-                onChange={() => handleToggle('profile')}
-              />
-            }
-            label={t('home.page.settings.cards.profile')}
-          />
-          <FormControlLabel
-            control={
-              <Checkbox
-                checked={cards.proxy || false}
-                onChange={() => handleToggle('proxy')}
-              />
-            }
-            label={t('home.page.settings.cards.currentProxy')}
-          />
-          <FormControlLabel
-            control={
-              <Checkbox
-                checked={cards.network || false}
-                onChange={() => handleToggle('network')}
-              />
-            }
-            label={t('home.page.settings.cards.network')}
-          />
-          <FormControlLabel
-            control={
-              <Checkbox
-                checked={cards.mode || false}
-                onChange={() => handleToggle('mode')}
-              />
-            }
-            label={t('home.page.settings.cards.proxyMode')}
-          />
-          <FormControlLabel
-            control={
-              <Checkbox
-                checked={cards.traffic || false}
-                onChange={() => handleToggle('traffic')}
-              />
-            }
-            label={t('home.page.settings.cards.traffic')}
-          />
-          <FormControlLabel
-            control={
-              <Checkbox
-                checked={cards.test || false}
-                onChange={() => handleToggle('test')}
-              />
-            }
-            label={t('home.page.settings.cards.tests')}
-          />
-          <FormControlLabel
-            control={
-              <Checkbox
-                checked={cards.ip || false}
-                onChange={() => handleToggle('ip')}
-              />
-            }
-            label={t('home.page.settings.cards.ip')}
-          />
-          <FormControlLabel
-            control={
-              <Checkbox
-                checked={cards.clashinfo || false}
-                onChange={() => handleToggle('clashinfo')}
-              />
-            }
-            label={t('home.page.settings.cards.clashInfo')}
-          />
-          <FormControlLabel
-            control={
-              <Checkbox
-                checked={cards.systeminfo || false}
-                onChange={() => handleToggle('systeminfo')}
-              />
-            }
-            label={t('home.page.settings.cards.systemInfo')}
-          />
-        </FormGroup>
-      </DialogContent>
-      <DialogActions>
-        <Button onClick={onClose}>{t('shared.actions.cancel')}</Button>
-        <Button onClick={handleSave} color="primary">
-          {t('shared.actions.save')}
-        </Button>
-      </DialogActions>
-    </Dialog>
-  )
-}
-
 const HomePage = () => {
   const { t } = useTranslation()
   const { verge } = useVerge()
@@ -235,8 +81,13 @@ const HomePage = () => {
   const [settingsOpen, setSettingsOpen] = useState(false)
 
   // 卡片显示状态
-  const homeCards =
-    (verge?.home_cards as HomeCardsSettings | undefined) ?? DEFAULT_HOME_CARDS
+  const homeCards = useMemo(
+    () => ({
+      ...DEFAULT_HOME_CARDS,
+      ...(verge?.home_cards as Partial<HomeCardsSettings> | undefined),
+    }),
+    [verge?.home_cards],
+  )
 
   // 文档链接函数
   const toGithubDoc = useLockFn(() =>
@@ -251,7 +102,11 @@ const HomePage = () => {
   }, [])
 
   const renderCard = useCallback(
-    (cardKey: string, component: React.ReactNode, size: number = 6) => {
+    (
+      cardKey: keyof Omit<HomeCardsSettings, 'order'>,
+      component: React.ReactNode,
+      size: number = 6,
+    ) => {
       if (!homeCards[cardKey]) return null
 
       return (
@@ -266,6 +121,7 @@ const HomePage = () => {
   const criticalCards = useMemo(
     () => [
       renderCard('ip', <OutboundStatusCard />, 12),
+      renderCard('status', <LiveStatusDeck />, 12),
       renderCard('network', <NetworkSettingsCard />),
       renderCard('mode', <ClashModeEnhancedCard />),
       renderCard(
@@ -295,19 +151,31 @@ const HomePage = () => {
       ),
       renderCard(
         'test',
-        <Suspense fallback={<Skeleton variant="rectangular" height={200} />}>
+        <Suspense
+          fallback={
+            <Skeleton variant="rounded" animation="wave" height={200} />
+          }
+        >
           <LazyTestCard />
         </Suspense>,
       ),
       renderCard(
         'clashinfo',
-        <Suspense fallback={<Skeleton variant="rectangular" height={200} />}>
+        <Suspense
+          fallback={
+            <Skeleton variant="rounded" animation="wave" height={200} />
+          }
+        >
           <LazyClashInfoCard />
         </Suspense>,
       ),
       renderCard(
         'systeminfo',
-        <Suspense fallback={<Skeleton variant="rectangular" height={200} />}>
+        <Suspense
+          fallback={
+            <Skeleton variant="rounded" animation="wave" height={200} />
+          }
+        >
           <LazySystemInfoCard />
         </Suspense>,
       ),
@@ -347,16 +215,22 @@ const HomePage = () => {
         </Box>
       }
     >
-      <Grid container spacing={2.5} columns={{ xs: 6, sm: 6, md: 12 }}>
-        {criticalCards}
-
-        {nonCriticalCards}
+      <Grid
+        className="motion-dashboard"
+        container
+        spacing={2.5}
+        columns={{ xs: 6, sm: 6, md: 12 }}
+      >
+        {getHomeCardOrder(homeCards.order).map((key) =>
+          [...criticalCards, ...nonCriticalCards].find(
+            (card) => card?.key === key,
+          ),
+        )}
       </Grid>
 
       {/* 首页设置弹窗 */}
       {settingsOpen && (
         <HomeSettingsDialog
-          key={serializeCardFlags(homeCards)}
           onClose={() => setSettingsOpen(false)}
           homeCards={homeCards}
         />

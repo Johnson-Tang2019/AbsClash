@@ -11,7 +11,7 @@ import WifiTetheringOffRounded from '@mui/icons-material/WifiTetheringOffRounded
 import WifiTetheringRounded from '@mui/icons-material/WifiTetheringRounded'
 import { Box, IconButton, type SxProps, TextField } from '@mui/material'
 import { useDebounceFn } from 'ahooks'
-import { memo, useEffect, useRef } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 
@@ -32,7 +32,7 @@ interface Props {
   groupName: string
   headState: HeadState
   onLocation: (groupName: string) => void
-  onCheckDelay: (groupName: string) => void
+  onCheckDelay: (groupName: string) => Promise<void>
   onHeadState: (groupName: string, val: Partial<HeadState>) => void
 }
 
@@ -60,6 +60,7 @@ export const ProxyGroupTools = memo(function ProxyGroupTools(props: Props) {
   } = headState
 
   const { t } = useTranslation()
+  const [testingDelay, setTestingDelay] = useState(false)
 
   const { verge } = useVerge()
   const defaultLatencyUrl =
@@ -120,6 +121,7 @@ export const ProxyGroupTools = memo(function ProxyGroupTools(props: Props) {
           value={testUrl}
           size="small"
           variant="outlined"
+          className="motion-search"
           placeholder={t('proxies.page.placeholders.delayCheckUrl')}
           onClick={(e) => {
             e.preventDefault()
@@ -166,6 +168,8 @@ export const ProxyGroupTools = memo(function ProxyGroupTools(props: Props) {
         size="small"
         color="inherit"
         title={t('proxies.page.tooltips.delayCheck')}
+        aria-busy={testingDelay}
+        disabled={testingDelay}
         onClick={(e) => {
           e.preventDefault()
           e.stopPropagation()
@@ -180,10 +184,14 @@ export const ProxyGroupTools = memo(function ProxyGroupTools(props: Props) {
             showNotice.warning('proxies.feedback.warnings.invalidTestUrl')
             return
           }
-          onCheckDelay(groupName)
+          setTestingDelay(true)
+          void onCheckDelay(groupName).finally(() => setTestingDelay(false))
         }}
       >
-        <NetworkCheckRounded fontSize="inherit" />
+        <NetworkCheckRounded
+          fontSize="inherit"
+          className={testingDelay ? 'motion-delay-spinner' : undefined}
+        />
       </IconButton>
 
       <IconButton

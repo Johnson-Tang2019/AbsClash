@@ -87,11 +87,12 @@ interface ProxyGroupsChainProps {
   totalSize: number
   virtualItems: VirtualListItem[]
   renderList: IRenderItem[]
+  unfoldingGroup: string | null
   activeStickyIndex: number | null
   measureElement: (node: Element | null) => void
 
   // Shared callbacks
-  onCheckAll: (groupName: string) => void
+  onCheckAll: (groupName: string) => Promise<void>
   onHeadState: (groupName: string, patch: Partial<HeadState>) => void
   onLocation: (groupName: string) => void
   onGroupSelect: (groupName: string) => void
@@ -229,6 +230,7 @@ function ProxyVirtualList({
   totalSize,
   virtualItems,
   renderList,
+  unfoldingGroup,
   activeStickyIndex,
   isChainMode,
   measureElement,
@@ -242,11 +244,12 @@ function ProxyVirtualList({
   totalSize: number
   virtualItems: VirtualListItem[]
   renderList: IRenderItem[]
+  unfoldingGroup: string | null
   activeStickyIndex: number | null
   isChainMode?: boolean
   measureElement: (node: Element | null) => void
   onLocation: (groupName: string) => void
-  onCheckAll: (groupName: string) => void
+  onCheckAll: (groupName: string) => Promise<void>
   onHeadState: (groupName: string, patch: Partial<HeadState>) => void
   onChangeProxy: (group: ProxyGroupView, member: ResolvedProxyMember) => void
 }) {
@@ -285,6 +288,9 @@ function ProxyVirtualList({
           >
             <ProxyRender
               item={renderList[virtualItem.index]}
+              reveal={
+                unfoldingGroup === renderList[virtualItem.index].group.name
+              }
               onLocation={onLocation}
               onCheckAll={onCheckAll}
               onHeadState={onHeadState}
@@ -314,6 +320,7 @@ export function ProxyGroupsChain(props: ProxyGroupsChainProps) {
     totalSize,
     virtualItems,
     renderList,
+    unfoldingGroup,
     activeStickyIndex,
     measureElement,
     onCheckAll,
@@ -493,6 +500,7 @@ export function ProxyGroupsChain(props: ProxyGroupsChainProps) {
         totalSize={totalSize}
         virtualItems={virtualItems}
         renderList={renderList}
+        unfoldingGroup={unfoldingGroup}
         activeStickyIndex={activeStickyIndex}
         isChainMode
         measureElement={measureElement}

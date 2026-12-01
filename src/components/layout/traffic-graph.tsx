@@ -1,6 +1,8 @@
-import { useTheme } from '@mui/material'
+import { useMediaQuery, useTheme } from '@mui/material'
 import { useEffect, useImperativeHandle, useRef, type Ref } from 'react'
 import { Traffic } from 'tauri-plugin-mihomo-api'
+
+import { reducedMotionQuery } from '@/utils/motion'
 
 const maxPoint = 30
 
@@ -45,6 +47,7 @@ export function TrafficGraph({ ref }: { ref?: Ref<TrafficRef> }) {
   const requestDrawRef = useRef<(animate?: boolean) => void>(() => {})
 
   const { palette } = useTheme()
+  const reduceMotion = useMediaQuery(reducedMotionQuery)
 
   useImperativeHandle(ref, () => ({
     appendData: (data: Traffic) => {
@@ -193,9 +196,13 @@ export function TrafficGraph({ ref }: { ref?: Ref<TrafficRef> }) {
     }
 
     const requestDraw = (animate = false) => {
-      if (animate) animationStartRef.current = performance.now()
       animation?.cancel()
       drawGraph()
+      if (reduceMotion) {
+        animationStartRef.current = null
+        return
+      }
+      if (animate) animationStartRef.current = performance.now()
 
       const elapsed =
         animationStartRef.current === null
@@ -227,7 +234,7 @@ export function TrafficGraph({ ref }: { ref?: Ref<TrafficRef> }) {
       resizeObserver?.disconnect()
       animation?.cancel()
     }
-  }, [palette])
+  }, [palette, reduceMotion])
 
   return (
     <div style={{ width: '100%', height: '100%', overflow: 'hidden' }}>
@@ -237,6 +244,7 @@ export function TrafficGraph({ ref }: { ref?: Ref<TrafficRef> }) {
         style={{
           width: `${((maxPoint + 1) / maxPoint) * 100}%`,
           height: '100%',
+          transform: reduceMotion ? scrollTransform : undefined,
         }}
       />
     </div>

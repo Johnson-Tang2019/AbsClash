@@ -19,6 +19,7 @@ import LogItem from '@/components/log/log-item'
 import { useClashLog } from '@/hooks/use-clash-log'
 import { useLogData } from '@/hooks/use-log-data'
 import { usePageSearch } from '@/hooks/use-page-search'
+import { getAnimatedScrollBehavior } from '@/utils/motion'
 
 const LogPage = () => {
   const { t } = useTranslation()
@@ -63,7 +64,7 @@ const LogPage = () => {
   useEffect(() => {
     if (!isDescending && scrollRef.current.isNearBottom) {
       virtuosoRef.current?.scrollToIndex(filteredLogs.length - 1, {
-        behavior: 'smooth',
+        behavior: getAnimatedScrollBehavior(),
       })
     }
   }, [isDescending, filteredLogs.length])

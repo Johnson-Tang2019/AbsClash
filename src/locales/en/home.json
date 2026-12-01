@@ -18,6 +18,7 @@
         "proxyMode": "Proxy Mode Card",
         "traffic": "Traffic Stats Card",
         "tests": "Website Tests Card",
+        "liveStatus": "Live status",
         "ip": "IP Information Card",
         "clashInfo": "Clash Info Cards",
         "systemInfo": "System Info Cards"
@@ -154,6 +155,32 @@
         "global": "Forward all network requests through the selected proxy.",
         "direct": "Bypass the proxy and connect to the internet directly."
       }
+    }
+  },
+  "motion": {
+    "memoryDetails": "Memory details",
+    "memoryLimit": "Memory limit",
+    "memoryUnavailable": "Unavailable",
+    "dashboard": "Edit dashboard cards",
+    "reorder": "Drag {{name}}",
+    "moveUp": "Move {{name}} up",
+    "moveDown": "Move {{name}} down",
+    "resetOrder": "Reset order",
+    "statusDeck": "Live status",
+    "core": "Core",
+    "updates": "Updates",
+    "viewUpdate": "View update",
+    "states": {
+      "loading": "Reading core status…",
+      "starting": "Changing core state…",
+      "offline": "Core is stopped",
+      "online": "Core is running",
+      "downloading": "Downloading update…",
+      "installing": "Installing update…",
+      "checking": "Checking for updates…",
+      "available": "Update available",
+      "current": "Up to date",
+      "unchecked": "No update check yet"
     }
   }
 }

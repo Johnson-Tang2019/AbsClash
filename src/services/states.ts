@@ -4,9 +4,14 @@ const [ThemeModeProvider, useThemeMode, useSetThemeMode] = createContextState<
   'light' | 'dark'
 >()
 
-// save update state
+type UpdateTransfer = {
+  phase: 'downloading' | 'installing'
+  downloaded: number
+  total: number
+}
+
 const [UpdateStateProvider, useUpdateState, useSetUpdateState] =
-  createContextState<boolean>(false)
+  createContextState<UpdateTransfer | null>(null)
 
 export {
   ThemeModeProvider,

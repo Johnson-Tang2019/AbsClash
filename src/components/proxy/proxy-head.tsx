@@ -31,7 +31,7 @@ interface Props {
   groupName: string
   headState: HeadState
   onLocation: (groupName: string) => void
-  onCheckDelay: (groupName: string) => void
+  onCheckDelay: (groupName: string) => Promise<void>
   onHeadState: (groupName: string, val: Partial<HeadState>) => void
 }
 
@@ -58,6 +58,7 @@ export const ProxyHead = ({
   } = headState
 
   const { t } = useTranslation()
+  const [testingDelay, setTestingDelay] = useState(false)
   const [autoFocus, setAutoFocus] = useState(false)
 
   useEffect(() => {
@@ -90,6 +91,8 @@ export const ProxyHead = ({
         size="small"
         color="inherit"
         title={t('proxies.page.tooltips.delayCheck')}
+        aria-busy={testingDelay}
+        disabled={testingDelay}
         onClick={() => {
           debugLog(`[ProxyHead] 点击延迟测试按钮，组: ${groupName}`)
           // Remind the user that it is custom test url
@@ -101,10 +104,13 @@ export const ProxyHead = ({
             showNotice.warning('proxies.feedback.warnings.invalidTestUrl')
             return
           }
-          onCheckDelay(groupName)
+          setTestingDelay(true)
+          void onCheckDelay(groupName).finally(() => setTestingDelay(false))
         }}
       >
-        <NetworkCheckRounded />
+        <NetworkCheckRounded
+          className={testingDelay ? 'motion-delay-spinner' : undefined}
+        />
       </IconButton>
 
       <IconButton
@@ -202,6 +208,7 @@ export const ProxyHead = ({
           value={testUrl}
           size="small"
           variant="outlined"
+          className="motion-search"
           placeholder={t('proxies.page.placeholders.delayCheckUrl')}
           onChange={(e) => onHeadState(groupName, { testUrl: e.target.value })}
           sx={{ ml: 0.5, flex: '1 1 auto', input: { py: 0.65, px: 1 } }}

@@ -19,10 +19,12 @@ import {
   Tooltip,
   Typography,
   alpha,
+  useMediaQuery,
   useTheme,
 } from '@mui/material'
+import { keyframes } from '@mui/material/styles'
 import { useLocalStorage } from 'foxact/use-local-storage'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useIpReputation } from '@/hooks/use-ip-reputation'
@@ -32,6 +34,7 @@ import { useVerge } from '@/hooks/use-verge'
 import { getIpInfo } from '@/services/api'
 import { showNotice } from '@/services/notice-service'
 import { useQuery } from '@/services/query-client'
+import { reducedMotionQuery } from '@/utils/motion'
 
 const labels = {
   zh: {
@@ -47,6 +50,7 @@ const labels = {
     showIp: '显示 IP',
     hideIp: '隐藏 IP',
     refresh: '重新检测出口',
+    refreshing: '正在刷新出口…',
     autoRefresh: '自动刷新（5 分钟）',
     systemProxy: '系统代理',
     enableSystem: '开启系统代理',
@@ -96,6 +100,7 @@ const labels = {
     showIp: 'Show IP',
     hideIp: 'Hide IP',
     refresh: 'Check the exit again',
+    refreshing: 'Refreshing exit…',
     autoRefresh: 'Refresh every 5 min',
     systemProxy: 'System proxy',
     enableSystem: 'Enable system proxy',
@@ -139,12 +144,19 @@ const labels = {
   },
 }
 
-const flowerPath =
+const proxyButtonPath = (depth: number) =>
   Array.from({ length: 108 }, (_, index) => {
     const angle = (index / 108) * Math.PI * 2
-    const radius = 49 + 5 * Math.cos(angle * 9)
+    const radius = 49 + depth * Math.cos(angle * 9)
     return `${index ? 'L' : 'M'}${(60 + radius * Math.cos(angle)).toFixed(2)},${(60 + radius * Math.sin(angle)).toFixed(2)}`
   }).join(' ') + 'Z'
+
+const rotateRefresh = keyframes`
+  to { transform: rotate(360deg); }
+`
+
+const idleProxyButtonPath = proxyButtonPath(5)
+const activeProxyButtonPath = proxyButtonPath(2)
 
 const formatUptime = (milliseconds: number) => {
   const seconds = Math.max(0, Math.floor(milliseconds / 1000))
@@ -172,6 +184,7 @@ export const OutboundStatusCard = () => {
   )
   const [systemPending, setSystemPending] = useState(false)
   const [tunPending, setTunPending] = useState(false)
+  const refreshPendingRef = useRef(false)
   const running = !isLoading && runState.mode !== 'NotRunning'
   const tun = Boolean(verge?.enable_tun_mode && isTunModeAvailable)
   const captured = running && (systemProxy || tun)
@@ -186,6 +199,35 @@ export const OutboundStatusCard = () => {
     retry: false,
   })
   const ipInfo = running ? ipQuery.data : undefined
+  const refreshingExit = running && ipQuery.isFetching
+
+  const reducedMotion = useMediaQuery(reducedMotionQuery)
+  const refreshTileRef = useRef<HTMLSpanElement>(null)
+  const refreshMotionRef = useRef<Animation | null>(null)
+  useEffect(() => {
+    const tile = refreshTileRef.current
+    if (!tile) return
+    const prior = refreshMotionRef.current
+    const time = prior?.effect?.getComputedTiming().progress ?? 0
+    prior?.cancel()
+    refreshMotionRef.current = null
+    if (reducedMotion || (!refreshingExit && time === 0)) return
+
+    const spinPeriod = 1500
+    const animation = refreshingExit
+      ? tile.animate([{ rotate: '0deg' }, { rotate: '360deg' }], {
+          duration: spinPeriod,
+          iterations: Infinity,
+        })
+      : tile.animate([{ rotate: time * 360 + 'deg' }, { rotate: '360deg' }], {
+          duration: Math.min(350, spinPeriod * (1 - time)),
+          easing: 'ease-out',
+        })
+    refreshMotionRef.current = animation
+  }, [reducedMotion, refreshingExit])
+
+  useEffect(() => () => refreshMotionRef.current?.cancel(), [])
+
   const { reputation, isChecking, failed, check } = useIpReputation(ipInfo?.ip)
 
   const status = isLoading
@@ -198,6 +240,7 @@ export const OutboundStatusCard = () => {
           ? text.ready
           : text.stopped
   const systemAction = systemProxy ? text.disableSystem : text.enableSystem
+  const proxyShape = systemProxy ? activeProxyButtonPath : idleProxyButtonPath
   const color = captured
     ? theme.palette.success.main
     : theme.palette.text.secondary
@@ -223,6 +266,16 @@ export const OutboundStatusCard = () => {
   const ipSource = ipInfo?.source ? new URL(ipInfo.source).hostname : null
   const dateText = (value: number) =>
     new Date(value).toLocaleString(i18n.language)
+
+  const refreshExit = async () => {
+    if (!running || refreshingExit || refreshPendingRef.current) return
+    refreshPendingRef.current = true
+    try {
+      await ipQuery.refetch()
+    } finally {
+      refreshPendingRef.current = false
+    }
+  }
 
   const toggleSystem = async () => {
     setSystemPending(true)
@@ -301,21 +354,6 @@ export const OutboundStatusCard = () => {
             slotProps={{ input: { 'aria-label': text.autoRefresh } }}
           />
         </Box>
-        <Tooltip title={text.refresh}>
-          <span>
-            <IconButton
-              aria-label={text.refresh}
-              disabled={!running || ipQuery.isFetching}
-              onClick={() => void ipQuery.refetch()}
-            >
-              {ipQuery.isFetching ? (
-                <CircularProgress size={20} />
-              ) : (
-                <RefreshRounded fontSize="small" />
-              )}
-            </IconButton>
-          </span>
-        </Tooltip>
       </Box>
 
       <Box
@@ -329,9 +367,26 @@ export const OutboundStatusCard = () => {
         }}
       >
         <Box sx={{ minWidth: 0 }}>
-          <Typography variant="caption" color="text.secondary">
-            {ipInfo ? text.lastExit : text.outbound}
-          </Typography>
+          <Box
+            sx={{
+              display: 'flex',
+              alignItems: 'baseline',
+              gap: 1.25,
+              flexWrap: 'wrap',
+            }}
+          >
+            <Typography variant="caption" color="text.secondary">
+              {ipInfo ? text.lastExit : text.outbound}
+            </Typography>
+            <Typography
+              component="span"
+              role="status"
+              variant="caption"
+              color="primary.main"
+            >
+              {refreshingExit ? text.refreshing : ''}
+            </Typography>
+          </Box>
           <Box
             sx={{
               display: 'flex',
@@ -341,25 +396,95 @@ export const OutboundStatusCard = () => {
               minWidth: 0,
             }}
           >
-            <Box
-              sx={{
-                width: 62,
-                height: 62,
-                flexShrink: 0,
-                display: 'grid',
-                placeItems: 'center',
-                borderRadius: '24px 29px 24px 29px',
-                bgcolor: alpha(theme.palette.primary.main, 0.13),
-                color: 'text.primary',
-                fontWeight: 750,
-                fontSize: 20,
-              }}
-            >
-              {ipInfo?.country_code?.toUpperCase() || '—'}
-            </Box>
+            <Tooltip title={refreshingExit ? text.refreshing : text.refresh}>
+              <Box
+                component="span"
+                sx={{ display: 'inline-flex', flexShrink: 0 }}
+              >
+                <ButtonBase
+                  aria-label={text.refresh}
+                  aria-busy={refreshingExit}
+                  disabled={!running}
+                  onClick={() => void refreshExit()}
+                  sx={{
+                    width: 62,
+                    height: 62,
+                    position: 'relative',
+                    borderRadius: '22px',
+                    isolation: 'isolate',
+                    color: 'text.primary',
+                    fontWeight: 750,
+                    fontSize: 20,
+                    transition:
+                      'background-color 150ms ease, transform 150ms ease',
+                    '&:hover .motion-refresh-tile': {
+                      bgcolor: alpha(theme.palette.primary.main, 0.24),
+                    },
+                    '&:active': { transform: 'scale(0.94)' },
+                    '&.Mui-focusVisible': {
+                      outline: '2px solid',
+                      outlineColor: 'primary.main',
+                      outlineOffset: 3,
+                    },
+                    '@media (prefers-reduced-motion: reduce)': {
+                      transition: 'none',
+                      '&:active': { transform: 'none' },
+                    },
+                  }}
+                >
+                  <Box
+                    component="span"
+                    ref={refreshTileRef}
+                    className="motion-refresh-tile"
+                    aria-hidden
+                    sx={{
+                      position: 'absolute',
+                      inset: 0,
+                      zIndex: -1,
+                      borderRadius: '22px 19px 24px 19px',
+                      bgcolor: alpha(theme.palette.primary.main, 0.16),
+                      transition: 'background-color var(--motion-quick)',
+                    }}
+                  />
+                  {ipInfo?.country_code?.toUpperCase() || '—'}
+                  <Box
+                    component="span"
+                    aria-hidden="true"
+                    sx={{
+                      display: 'grid',
+                      placeItems: 'center',
+                      position: 'absolute',
+                      right: -3,
+                      bottom: -3,
+                      width: 24,
+                      height: 24,
+                      borderRadius: '50%',
+                      border: '2px solid',
+                      borderColor: 'background.paper',
+                      bgcolor: 'primary.main',
+                      color: 'primary.contrastText',
+                    }}
+                  >
+                    <RefreshRounded
+                      sx={{
+                        fontSize: 15,
+                        animation: refreshingExit
+                          ? `${rotateRefresh} 800ms linear infinite`
+                          : 'none',
+                        '@media (prefers-reduced-motion: reduce)': {
+                          animation: 'none',
+                        },
+                      }}
+                    />
+                  </Box>
+                </ButtonBase>
+              </Box>
+            </Tooltip>
             <Box sx={{ minWidth: 0, flex: 1 }}>
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
                 <Typography
+                  key={showIp && ipInfo ? ipInfo.ip : 'masked'}
+                  className="motion-value"
                   sx={{
                     fontSize: { xs: 25, md: 31 },
                     fontWeight: 750,
@@ -386,6 +511,8 @@ export const OutboundStatusCard = () => {
                 </Tooltip>
               </Box>
               <Typography
+                key={ipInfo?.lastFetchTs ?? 'pending'}
+                className="motion-value"
                 variant="body2"
                 color="text.secondary"
                 sx={{ mt: 0.5 }}
@@ -511,9 +638,18 @@ export const OutboundStatusCard = () => {
                       fill: systemProxy
                         ? theme.palette.primary.main
                         : alpha(theme.palette.primary.main, 0.17),
+                      transition:
+                        'fill var(--motion-standard) var(--motion-ease)',
+                      '& path': {
+                        transition:
+                          'd 380ms cubic-bezier(0.2, 0.75, 0.25, 1.25)',
+                      },
                     }}
                   >
-                    <path d={flowerPath} />
+                    <path
+                      d={proxyShape}
+                      style={{ d: `path('${proxyShape}')` }}
+                    />
                   </Box>
                   {systemPending ? (
                     <CircularProgress
@@ -522,9 +658,13 @@ export const OutboundStatusCard = () => {
                       sx={{ position: 'relative' }}
                     />
                   ) : systemProxy ? (
-                    <PauseRounded sx={{ fontSize: 43, position: 'relative' }} />
+                    <PauseRounded
+                      className="motion-value"
+                      sx={{ fontSize: 43, position: 'relative' }}
+                    />
                   ) : (
                     <PlayArrowRounded
+                      className="motion-value"
                       sx={{ fontSize: 43, position: 'relative' }}
                     />
                   )}
