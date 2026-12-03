@@ -2,7 +2,7 @@
 
 AbsClash 是基于 Clash Verge Rev 的桌面客户端改造项目，增加了参考 FlClash 的首页界面和按应用统计的代理流量分析。本仓库包含已应用改造的完整源码。
 
-上游为 `clash-verge-rev/clash-verge-rev`，锁定 `dev` 分支提交 `e04fae62d961e2fda8dd71b1e792499828e8e0cd`。该提交的客户端版本为 **2.6.0**，AbsClash 当前版本为 **2.6.1**。
+上游为 `clash-verge-rev/clash-verge-rev`，锁定 `dev` 分支提交 `e04fae62d961e2fda8dd71b1e792499828e8e0cd`。该提交的客户端版本为 **2.6.0**，AbsClash 当前版本为 **2.6.2**。
 
 ## 改动内容
 
@@ -21,6 +21,17 @@ AbsClash 是基于 Clash Verge Rev 的桌面客户端改造项目，增加了参
 - 设置的「主题与动效预览」可试用浅色、深色和两种页面过渡，保存后在主界面生效。Windows 触屏也可以在页面标题区域横向滑动，在侧栏页面之间切换。
 - 订阅页的扫码按钮支持摄像头和本地图片。识别由 [jsQR](https://github.com/cozmo/jsQR) 在应用内完成；确认后回填链接，再由用户点击导入。
 - 出口检测旋转会在请求完成时回到静止姿态。页面、弹窗、代理列表、加载提示和图表沿用系统的「减少动态效果」设置。
+
+### Windows 自动更新
+
+v2.6.2 起，Windows 客户端默认在启动后检查 GitHub Releases，并在运行期间定期检查。发现新版本后，点击侧栏的新版提示或进入设置检查更新，即可确认下载安装。更新包会校验 AbsClash 的签名和签名中的版本。自动检测可在设置中关闭，手动检查仍可用。v2.6.1 或更早版本需要手动安装一次 v2.6.2 或更新版本。
+
+发布 Windows x64 版本时，先用 AbsClash 的更新私钥签名安装包，签名版本与 `package.json` 一致。接着生成更新清单，并将安装包、`.sig` 和 `latest.json` 一起上传到 GitHub Release，再设为最新版。
+
+```powershell
+pnpm exec tauri signer sign --app-version <版本> <安装包路径>
+node scripts/absclash-updater-manifest.mjs <安装包路径> <发布说明路径>
+```
 
 ### 顶部连接状态卡
 

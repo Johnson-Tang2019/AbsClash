@@ -186,6 +186,9 @@ const INSTALL_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// The manifest's URL, then the other mirror, then GitHub itself.
 fn download_sources(url: &tauri::Url) -> Vec<tauri::Url> {
+    if cfg!(target_os = "windows") {
+        return vec![url.clone()];
+    }
     let origin = MIRRORS
         .iter()
         .find_map(|mirror| url.as_str().strip_prefix(mirror))

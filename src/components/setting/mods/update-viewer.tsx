@@ -17,6 +17,7 @@ import {
 import { mutate } from '@/services/mutate'
 import { showNotice } from '@/services/notice-service'
 import { useSetUpdateState, useUpdateState } from '@/services/states'
+import { getUpdateReleaseUrl } from '@/services/update'
 import { openExternalUrl } from '@/utils/open-external-url'
 
 type MarkdownNode = {
@@ -300,8 +301,7 @@ export function UpdateViewer({ ref }: { ref?: Ref<UpdateViewerRef> }) {
   }, [activeLanguage, t, updateInfo])
 
   const onUpdate = useLockFn(async () => {
-    if (!updateInfo?.body) return
-    if (updateState) return
+    if (!updateInfo?.available || updateState) return
     setUpdateState({ phase: 'downloading', downloaded: 0, total: 0 })
 
     const onDownloadEvent = (event: DownloadEvent) => {
@@ -400,9 +400,9 @@ export function UpdateViewer({ ref }: { ref?: Ref<UpdateViewerRef> }) {
             size="small"
             sx={{ whiteSpace: 'nowrap' }}
             onClick={() => {
-              openUrlWithNotice(
-                `https://github.com/clash-verge-rev/clash-verge-rev/releases/tag/v${updateInfo?.version}`,
-              )
+              if (updateInfo?.version) {
+                openUrlWithNotice(getUpdateReleaseUrl(updateInfo.version))
+              }
             }}
           >
             {t('settings.modals.update.actions.goToRelease')}
@@ -417,6 +417,7 @@ export function UpdateViewer({ ref }: { ref?: Ref<UpdateViewerRef> }) {
         flexDirection: 'column',
         pb: 1,
       }}
+      disableOk={!updateInfo?.available || Boolean(updateState)}
       okBtn={t('settings.modals.update.actions.update')}
       cancelBtn={t('shared.actions.cancel')}
       disableCancel={installing}

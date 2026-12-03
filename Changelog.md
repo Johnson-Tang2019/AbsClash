@@ -21,6 +21,10 @@
        scripts-workflow/group_platforms.sh regroups, --check verifies
      HTML comments are stripped by the update dialog's sanitizer and hidden on
      GitHub, so they never reach users. -->
+## v2.6.2
+
+- 新增 Windows 启动时自动检测更新和应用内签名校验、下载与升级
+
 ## v2.6.1
 
 - 新增首页卡片拖放和键盘排序，以及显示内核与更新进度的实时状态卡组
