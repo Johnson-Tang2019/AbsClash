@@ -221,6 +221,7 @@ var methodHandlers = map[CoreMethod]methodHandler{
 	trafficCurrentMethod:     withArguments(handleGetTraffic),
 	trafficTotalMethod:       withArguments(handleGetTotalTraffic),
 	trafficResetMethod:       action(handleResetTraffic),
+	appTrafficMethod:         withoutArguments(handleApplicationTraffic),
 	connectionListMethod:     withoutArguments(handleGetConnections),
 	connectionCountMethod:    withoutArguments(handleGetConnectionCount),
 	connectionCloseMethod:    command(handleCloseConnection),

@@ -4493,4 +4493,24 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String get tailscaleConnectivityNote =>
       'En ligne ne signifie pas en direct. Le test vérifie uniquement le lien Tailscale. L’accès IPv6 exige aussi d’activer IPv6 et d’acheminer l’adresse vers le VPN.';
+
+  @override
+  String get applicationProxyTraffic => 'Trafic proxy par application';
+
+  @override
+  String get applicationTrafficSession =>
+      'Trafic du VPN via le proxy depuis le démarrage du moteur';
+
+  @override
+  String get applicationTrafficEmpty => 'Aucun trafic proxy enregistré';
+
+  @override
+  String get applicationTrafficUnavailable => 'Moteur indisponible';
+
+  @override
+  String get applicationTrafficFailed =>
+      'Impossible de lire le trafic des applications';
+
+  @override
+  String get applicationTrafficUnknown => 'Applications non identifiées';
 }

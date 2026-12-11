@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -20,12 +21,15 @@ import (
 	"github.com/metacubex/mihomo/dns"
 	"github.com/metacubex/mihomo/listener/sing_tun"
 	"github.com/metacubex/mihomo/log"
+	"github.com/metacubex/mihomo/tunnel"
+	"github.com/metacubex/mihomo/tunnel/statistic"
 )
 
 type TunCallbacks interface {
 	Protect(fd int) bool
 	ResolveUid(protocol int, source, target string) int
 	ResolvePackage(uid int) string
+	ResolveTrafficPackage(uid int) string
 }
 
 var (
@@ -89,6 +93,30 @@ func (th *TunHandler) handleResolveProcess(source, target net.Addr) (int, string
 	if th.listener == nil || th.callbacks == nil {
 		return -1, ""
 	}
+	uid := th.resolveSocketUid(source, target)
+	if uid < 0 {
+		return -1, ""
+	}
+	return uid, th.callbacks.ResolvePackage(uid)
+}
+
+func (th *TunHandler) resolveTrafficPackage(metadata *constant.Metadata) string {
+	th.mu.RLock()
+	defer th.mu.RUnlock()
+	if th.listener == nil || th.callbacks == nil || metadata.RawSrcAddr == nil || metadata.RawDstAddr == nil {
+		return ""
+	}
+	uid := int(metadata.Uid)
+	if uid == 0 {
+		uid = th.resolveSocketUid(metadata.RawSrcAddr, metadata.RawDstAddr)
+	}
+	if uid < 0 {
+		return ""
+	}
+	return th.callbacks.ResolveTrafficPackage(uid)
+}
+
+func (th *TunHandler) resolveSocketUid(source, target net.Addr) int {
 	var protocol int
 	switch source.Network() {
 	case "udp", "udp4", "udp6":
@@ -102,10 +130,7 @@ func (th *TunHandler) handleResolveProcess(source, target net.Addr) (int, string
 	} else {
 		uid = th.callbacks.ResolveUid(protocol, source.String(), target.String())
 	}
-	if uid < 0 {
-		return -1, ""
-	}
-	return uid, th.callbacks.ResolvePackage(uid)
+	return uid
 }
 
 var (
@@ -118,6 +143,16 @@ var (
 // interface-name, routing-mark and tfo, as it always has under CMFA.
 // A refused protect never fails the dial: the socket waits for the next VPN.
 func init() {
+	if runtime.GOOS == "android" {
+		statistic.ResolveApplicationTrafficPackage = func(metadata *constant.Metadata) string {
+			th := activeTunHandler.Load()
+			if th == nil || tunnel.FindProcessMode() == process.FindProcessOff {
+				return ""
+			}
+			return th.resolveTrafficPackage(metadata)
+		}
+	}
+
 	dialer.DefaultSocketHook = func(network, address string, conn syscall.RawConn) error {
 		if platform.ShouldBlockConnection() {
 			return errBlocked

@@ -8,6 +8,12 @@ import 'desktop/model.dart';
 import 'method.dart';
 import 'spill.dart';
 
+typedef ApplicationTrafficRow = ({
+  String packageName,
+  int upload,
+  int download,
+});
+
 /// A method answers its result or throws: a [CoreMethodException] for what the
 /// Core reports or a Core out of reach, a [TimeoutException] for no answer.
 abstract class CoreHandlerInterface {
@@ -346,6 +352,18 @@ abstract class CoreHandlerInterface {
       arguments: {'only-proxy': onlyProxy},
     );
   }
+
+  Future<List<ApplicationTrafficRow>> getApplicationTraffic() => _query(
+    CoreMethod.appTraffic,
+    (data) => [
+      for (final row in _jsonList(data))
+        (
+          packageName: row['packageName'] as String,
+          upload: row['upload'] as int,
+          download: row['download'] as int,
+        ),
+    ],
+  );
 
   Future<void> resetTraffic() => _commandUnobserved(CoreMethod.trafficReset);
 

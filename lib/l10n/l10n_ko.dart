@@ -4309,4 +4309,22 @@ class AppLocalizationsKo extends AppLocalizations {
   @override
   String get tailscaleConnectivityNote =>
       '온라인이 직접 연결을 뜻하지는 않습니다. 검사는 Tailscale 링크만 확인합니다. IPv6 접근에는 IPv6 활성화와 해당 주소를 VPN으로 라우팅하는 설정도 필요합니다.';
+
+  @override
+  String get applicationProxyTraffic => '앱별 프록시 트래픽';
+
+  @override
+  String get applicationTrafficSession => '코어 시작 이후 VPN에서 프록시를 거친 트래픽';
+
+  @override
+  String get applicationTrafficEmpty => '아직 기록된 프록시 트래픽이 없습니다';
+
+  @override
+  String get applicationTrafficUnavailable => '코어를 사용할 수 없습니다';
+
+  @override
+  String get applicationTrafficFailed => '앱 트래픽을 읽을 수 없습니다';
+
+  @override
+  String get applicationTrafficUnknown => '식별되지 않은 앱';
 }

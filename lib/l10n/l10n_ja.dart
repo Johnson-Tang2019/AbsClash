@@ -4231,4 +4231,22 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String get tailscaleConnectivityNote =>
       'オンラインでも直接接続とは限りません。検出は Tailscale 内の経路のみを確認します。IPv6 でのアクセスには IPv6 を有効にし、そのアドレスを VPN に通す必要があります。';
+
+  @override
+  String get applicationProxyTraffic => 'アプリ別プロキシ通信量';
+
+  @override
+  String get applicationTrafficSession => 'コア起動後に VPN でプロキシ経由した通信量';
+
+  @override
+  String get applicationTrafficEmpty => 'プロキシ通信の記録はまだありません';
+
+  @override
+  String get applicationTrafficUnavailable => 'コアを利用できません';
+
+  @override
+  String get applicationTrafficFailed => 'アプリの通信量を読み取れませんでした';
+
+  @override
+  String get applicationTrafficUnknown => '識別できないアプリ';
 }

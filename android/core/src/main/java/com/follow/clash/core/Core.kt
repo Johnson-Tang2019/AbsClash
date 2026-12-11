@@ -33,6 +33,7 @@ object Core {
         protect: (Int) -> Boolean,
         resolveUid: (protocol: Int, source: InetSocketAddress, target: InetSocketAddress) -> Int,
         resolvePackage: (uid: Int) -> String,
+        resolveTrafficPackage: (uid: Int) -> String,
         stack: String,
         address: String,
         dns: String,
@@ -56,6 +57,8 @@ object Core {
                 }
 
                 override fun resolvePackage(uid: Int): String = resolvePackage(uid)
+
+                override fun resolveTrafficPackage(uid: Int): String = resolveTrafficPackage(uid)
             },
             stack,
             address,

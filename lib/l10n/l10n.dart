@@ -7811,6 +7811,42 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Online does not mean direct. Checks test the Tailscale link only. IPv6 access also requires IPv6 to be enabled and the address to be routed into the VPN.'**
   String get tailscaleConnectivityNote;
+
+  /// No description provided for @applicationProxyTraffic.
+  ///
+  /// In en, this message translates to:
+  /// **'App proxy traffic'**
+  String get applicationProxyTraffic;
+
+  /// No description provided for @applicationTrafficSession.
+  ///
+  /// In en, this message translates to:
+  /// **'VPN proxy traffic since the core started'**
+  String get applicationTrafficSession;
+
+  /// No description provided for @applicationTrafficEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No proxy traffic recorded yet'**
+  String get applicationTrafficEmpty;
+
+  /// No description provided for @applicationTrafficUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Core unavailable'**
+  String get applicationTrafficUnavailable;
+
+  /// No description provided for @applicationTrafficFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not read application traffic'**
+  String get applicationTrafficFailed;
+
+  /// No description provided for @applicationTrafficUnknown.
+  ///
+  /// In en, this message translates to:
+  /// **'Unidentified apps'**
+  String get applicationTrafficUnknown;
 }
 
 class _AppLocalizationsDelegate

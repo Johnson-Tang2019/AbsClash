@@ -10,6 +10,10 @@ Android 包名为 `io.github.johnson_tang2019.absclash.android`，发布目标�
 
 Tailscale 出站用于访问可见设备。连接检测验证内嵌节点的链路，实际应用流量仍受代理规则、访问权限和 Android VPN 接管范围影响。IPv6 访问需要启用 IPv6 并允许该地址进入 VPN。应用保留现有订阅、脚本、hosts 和 Android VPN 排除设置。
 
+## 应用代理流量
+
+Android 仪表盘最下端按应用显示本次内核运行期间经 VPN 转发的代理上传和下载量。卡片显示流量最多的五个应用，点「查看全部」可展开完整列表。无法确定包名的流量归入「未识别应用」，例如多个包共享 UID、Android 未返回归属，或配置关闭应用识别。统计随内核进程结束而清空。
+
 ## 检查更新
 
 在「工具 → 关于 → 检查更新」中手动检查。自动检查沿用应用设置。更新源为本仓库的 GitHub Releases，发布时附带 APK 和 SHA-256 摘要，下载后校验摘要并交由 Android 系统安装器确认。Android 要求升级包使用同一签名和有效版本号。
@@ -20,7 +24,7 @@ Tailscale 出站用于访问可见设备。连接检测验证内嵌节点的链�
 
 ```sh
 flutter pub get --enforce-lockfile
-dart tool/package.dart android --arch arm64 --env stable --tag v1.0.0
+dart tool/package.dart android --arch arm64 --env stable --tag v1.0.1
 dart tool/package.dart merge dist --out release
 ```
 

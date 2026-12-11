@@ -18,6 +18,7 @@ type TunHandler interface {
 	Protect(fd int32) (bool, error)
 	ResolveUid(protocol int32, source, target string) (int32, error)
 	ResolvePackage(uid int32) (string, error)
+	ResolveTrafficPackage(uid int32) (string, error)
 }
 
 type tunCallbacks struct {
@@ -43,6 +44,14 @@ func (c tunCallbacks) ResolvePackage(uid int) string {
 		return ""
 	}
 	return packageName
+}
+
+func (c tunCallbacks) ResolveTrafficPackage(uid int) string {
+	name, err := c.handler.ResolveTrafficPackage(int32(uid))
+	if err != nil {
+		return ""
+	}
+	return name
 }
 
 func InvokeMethod(data string, handler ResultHandler) {

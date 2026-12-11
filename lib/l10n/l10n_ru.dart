@@ -4438,4 +4438,24 @@ class AppLocalizationsRu extends AppLocalizations {
   @override
   String get tailscaleConnectivityNote =>
       'Статус «в сети» не означает прямое соединение. Проверяется только канал Tailscale. Для доступа по IPv6 нужно также включить IPv6 и направить этот адрес через VPN.';
+
+  @override
+  String get applicationProxyTraffic => 'Прокси-трафик приложений';
+
+  @override
+  String get applicationTrafficSession =>
+      'Трафик через прокси в VPN с момента запуска ядра';
+
+  @override
+  String get applicationTrafficEmpty => 'Прокси-трафик ещё не зарегистрирован';
+
+  @override
+  String get applicationTrafficUnavailable => 'Ядро недоступно';
+
+  @override
+  String get applicationTrafficFailed =>
+      'Не удалось прочитать трафик приложений';
+
+  @override
+  String get applicationTrafficUnknown => 'Неопознанные приложения';
 }

@@ -14,6 +14,7 @@ import 'edit.dart';
 import 'layout.dart';
 import 'style.dart';
 import 'widget_registry.dart';
+import 'widgets/app_traffic.dart';
 import 'widgets/widgets.dart';
 
 // Narrower columns leave a pair of service cells too tight for a status, so
@@ -220,6 +221,8 @@ class _DesktopDashboard extends StatelessWidget {
                   row(const [(1, ServiceStatusCard()), (1, MemoryInfo())]),
                 ),
                 sized(summaryHeight, summaries),
+                if (platform == SupportPlatform.Android)
+                  const ApplicationTrafficCard(),
               ],
             ),
           );
@@ -260,43 +263,58 @@ class _DesktopDashboard extends StatelessWidget {
             gap * 3;
         final tablesFit = constraints.maxHeight >= rowsHeight + tablesHeight;
         final fills = constraints.maxHeight >= rowsHeight + summaryHeight;
-        return SingleChildScrollView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          child: SizedBox(
-            height: fills ? constraints.maxHeight : null,
-            child: Padding(
-              padding: padding,
-              child: Column(
-                spacing: gap,
-                children: [
-                  ...rows,
-                  if (tablesFit)
-                    Expanded(
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        spacing: gap,
-                        children: const [
-                          Expanded(
-                            flex: 3,
-                            child: RepaintBoundary(
-                              child: ConnectionsTableCard(),
-                            ),
-                          ),
-                          Expanded(
-                            flex: 2,
-                            child: RepaintBoundary(child: ProxyGroupsCard()),
-                          ),
-                        ],
-                      ),
-                    )
-                  else if (fills)
-                    Expanded(child: summaries)
-                  else
-                    sized(summaryHeight, summaries),
-                ],
-              ),
+        final dashboard = SizedBox(
+          height: fills ? constraints.maxHeight : null,
+          child: Padding(
+            padding: padding,
+            child: Column(
+              spacing: gap,
+              children: [
+                ...rows,
+                if (tablesFit)
+                  Expanded(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      spacing: gap,
+                      children: const [
+                        Expanded(
+                          flex: 3,
+                          child: RepaintBoundary(child: ConnectionsTableCard()),
+                        ),
+                        Expanded(
+                          flex: 2,
+                          child: RepaintBoundary(child: ProxyGroupsCard()),
+                        ),
+                      ],
+                    ),
+                  )
+                else if (fills)
+                  Expanded(child: summaries)
+                else
+                  sized(summaryHeight, summaries),
+              ],
             ),
           ),
+        );
+        return SingleChildScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          child: platform == SupportPlatform.Android
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    dashboard,
+                    Padding(
+                      padding: EdgeInsetsDirectional.fromSTEB(
+                        padding.start,
+                        0,
+                        padding.end,
+                        padding.bottom,
+                      ),
+                      child: const ApplicationTrafficCard(),
+                    ),
+                  ],
+                )
+              : dashboard,
         );
       },
     );
@@ -367,6 +385,8 @@ class _MobileDashboard extends ConsumerWidget {
                           child: widget.card,
                         ),
                       ),
+                    if (platform == SupportPlatform.Android)
+                      const _OnScreen(child: ApplicationTrafficCard()),
                   ],
                 ),
               ),

@@ -36,7 +36,8 @@ type TrackerInfo struct {
 type tcpTracker struct {
 	C.Conn `json:"-"`
 	*TrackerInfo
-	manager *Manager
+	manager    *Manager
+	appTraffic *appTrafficCounter
 
 	pushToManager bool `json:"-"`
 	direct        bool `json:"-"`
@@ -55,6 +56,7 @@ func (tt *tcpTracker) Read(b []byte) (int, error) {
 	download := int64(n)
 	if tt.pushToManager {
 		tt.manager.PushDownloaded(tt.direct, download)
+		tt.appTraffic.addDownload(download)
 	}
 	tt.DownloadTotal.Add(download)
 	return n, err
@@ -65,6 +67,7 @@ func (tt *tcpTracker) ReadBuffer(buffer *buf.Buffer) (err error) {
 	download := int64(buffer.Len())
 	if tt.pushToManager {
 		tt.manager.PushDownloaded(tt.direct, download)
+		tt.appTraffic.addDownload(download)
 	}
 	tt.DownloadTotal.Add(download)
 	return
@@ -74,6 +77,7 @@ func (tt *tcpTracker) UnwrapReader() (io.Reader, []N.CountFunc) {
 	return tt.Conn, []N.CountFunc{func(download int64) {
 		if tt.pushToManager {
 			tt.manager.PushDownloaded(tt.direct, download)
+			tt.appTraffic.addDownload(download)
 		}
 		tt.DownloadTotal.Add(download)
 	}}
@@ -84,6 +88,7 @@ func (tt *tcpTracker) Write(b []byte) (int, error) {
 	upload := int64(n)
 	if tt.pushToManager {
 		tt.manager.PushUploaded(tt.direct, upload)
+		tt.appTraffic.addUpload(upload)
 	}
 	tt.UploadTotal.Add(upload)
 	return n, err
@@ -94,6 +99,9 @@ func (tt *tcpTracker) WriteBuffer(buffer *buf.Buffer) (err error) {
 	err = tt.Conn.WriteBuffer(buffer)
 	if tt.pushToManager {
 		tt.manager.PushUploaded(tt.direct, upload)
+		if err == nil {
+			tt.appTraffic.addUpload(upload)
+		}
 	}
 	tt.UploadTotal.Add(upload)
 	return
@@ -103,6 +111,7 @@ func (tt *tcpTracker) UnwrapWriter() (io.Writer, []N.CountFunc) {
 	return tt.Conn, []N.CountFunc{func(upload int64) {
 		if tt.pushToManager {
 			tt.manager.PushUploaded(tt.direct, upload)
+			tt.appTraffic.addUpload(upload)
 		}
 		tt.UploadTotal.Add(upload)
 	}}
@@ -137,6 +146,10 @@ func NewTCPTracker(conn C.Conn, manager *Manager, metadata *C.Metadata, rule C.R
 		direct:        IsDirect(conn.Chains().Last()),
 	}
 
+	tt.appTraffic = manager.appTrafficFor(metadata, pushToManager, tt.direct)
+	tt.appTraffic.addUpload(uploadTotal)
+	tt.appTraffic.addDownload(downloadTotal)
+
 	if pushToManager {
 		if uploadTotal > 0 {
 			manager.PushUploaded(tt.direct, uploadTotal)
@@ -158,7 +171,8 @@ func NewTCPTracker(conn C.Conn, manager *Manager, metadata *C.Metadata, rule C.R
 type udpTracker struct {
 	C.PacketConn `json:"-"`
 	*TrackerInfo
-	manager *Manager
+	manager    *Manager
+	appTraffic *appTrafficCounter
 
 	pushToManager bool `json:"-"`
 	direct        bool `json:"-"`
@@ -177,6 +191,7 @@ func (ut *udpTracker) ReadFrom(b []byte) (int, net.Addr, error) {
 	download := int64(n)
 	if ut.pushToManager {
 		ut.manager.PushDownloaded(ut.direct, download)
+		ut.appTraffic.addDownload(download)
 	}
 	ut.DownloadTotal.Add(download)
 	return n, addr, err
@@ -187,6 +202,7 @@ func (ut *udpTracker) WaitReadFrom() (data []byte, put func(), addr net.Addr, er
 	download := int64(len(data))
 	if ut.pushToManager {
 		ut.manager.PushDownloaded(ut.direct, download)
+		ut.appTraffic.addDownload(download)
 	}
 	ut.DownloadTotal.Add(download)
 	return
@@ -197,6 +213,7 @@ func (ut *udpTracker) WriteTo(b []byte, addr net.Addr) (int, error) {
 	upload := int64(n)
 	if ut.pushToManager {
 		ut.manager.PushUploaded(ut.direct, upload)
+		ut.appTraffic.addUpload(upload)
 	}
 	ut.UploadTotal.Add(upload)
 	return n, err
@@ -230,6 +247,10 @@ func NewUDPTracker(conn C.PacketConn, manager *Manager, metadata *C.Metadata, ru
 		pushToManager: pushToManager,
 		direct:        IsDirect(conn.Chains().Last()),
 	}
+
+	ut.appTraffic = manager.appTrafficFor(metadata, pushToManager, ut.direct)
+	ut.appTraffic.addUpload(uploadTotal)
+	ut.appTraffic.addDownload(downloadTotal)
 
 	if pushToManager {
 		if uploadTotal > 0 {

@@ -65,6 +65,9 @@ class VpnService : SystemVpnService(), ManagedService {
         return uidPackageNameMap.putIfAbsent(uid, packageName) ?: packageName
     }
 
+    private fun resolveTrafficPackage(uid: Int): String =
+        packageManager.getPackagesForUid(uid)?.singleOrNull().orEmpty()
+
     private val VpnOptions.tunAddress
         get(): String = buildString {
             append(IPV4_ADDRESS)
@@ -163,6 +166,7 @@ class VpnService : SystemVpnService(), ManagedService {
                         protect = this::protect,
                         resolveUid = this::resolveUid,
                         resolvePackage = this::resolvePackage,
+                        resolveTrafficPackage = this::resolveTrafficPackage,
                         stack = options.stack,
                         address = options.tunAddress,
                         dns = options.tunDns,

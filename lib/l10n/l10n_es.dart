@@ -4490,4 +4490,25 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get tailscaleConnectivityNote =>
       'En línea no significa conexión directa. La prueba solo verifica el enlace Tailscale. El acceso IPv6 también requiere activar IPv6 y dirigir esa dirección a la VPN.';
+
+  @override
+  String get applicationProxyTraffic => 'Tráfico por proxy de las apps';
+
+  @override
+  String get applicationTrafficSession =>
+      'Tráfico de la VPN por proxy desde que se inició el núcleo';
+
+  @override
+  String get applicationTrafficEmpty =>
+      'Aún no se ha registrado tráfico por proxy';
+
+  @override
+  String get applicationTrafficUnavailable => 'Núcleo no disponible';
+
+  @override
+  String get applicationTrafficFailed =>
+      'No se pudo leer el tráfico de las apps';
+
+  @override
+  String get applicationTrafficUnknown => 'Apps sin identificar';
 }

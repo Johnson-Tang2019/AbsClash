@@ -4184,4 +4184,22 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String get tailscaleConnectivityNote =>
       '在线不代表直连；检测仅验证 Tailscale 链路。IPv6 访问还需开启 IPv6，并允许该地址进入 VPN。';
+
+  @override
+  String get applicationProxyTraffic => '应用代理流量';
+
+  @override
+  String get applicationTrafficSession => '统计本次内核运行期间经 VPN 代理的流量';
+
+  @override
+  String get applicationTrafficEmpty => '暂未记录到代理流量';
+
+  @override
+  String get applicationTrafficUnavailable => '内核当前不可用';
+
+  @override
+  String get applicationTrafficFailed => '无法读取应用流量';
+
+  @override
+  String get applicationTrafficUnknown => '未识别应用';
 }

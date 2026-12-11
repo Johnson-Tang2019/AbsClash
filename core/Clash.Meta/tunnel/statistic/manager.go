@@ -26,6 +26,7 @@ func init() {
 }
 
 type Manager struct {
+	appTraffic         appTrafficCounters
 	connections        xsync.Map[string, Tracker]
 	uploadTemp         atomic.Int64
 	downloadTemp       atomic.Int64

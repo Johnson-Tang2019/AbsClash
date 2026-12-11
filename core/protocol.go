@@ -55,6 +55,7 @@ const (
 	trafficCurrentMethod     CoreMethod = "traffic.current"
 	trafficTotalMethod       CoreMethod = "traffic.total"
 	trafficResetMethod       CoreMethod = "traffic.reset"
+	appTrafficMethod         CoreMethod = "traffic.applications"
 	connectionListMethod     CoreMethod = "connection.list"
 	connectionCountMethod    CoreMethod = "connection.count"
 	connectionCloseMethod    CoreMethod = "connection.close"

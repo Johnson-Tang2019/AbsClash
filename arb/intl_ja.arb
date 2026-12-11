@@ -1282,5 +1282,11 @@
   "tailscaleRoutesApplying": "ピアの経路を適用中…",
   "tailscaleRoutesFailed": "ピアの経路を適用できません",
   "tailscaleNetworkScope": "表示されている Tailnet デバイスに IP または DNS 名で接続します。カスタムルールはこれらの経路を上書きできます。このデバイスのローカルサービスは公開されません。",
-  "tailscaleConnectivityNote": "オンラインでも直接接続とは限りません。検出は Tailscale 内の経路のみを確認します。IPv6 でのアクセスには IPv6 を有効にし、そのアドレスを VPN に通す必要があります。"
+  "tailscaleConnectivityNote": "オンラインでも直接接続とは限りません。検出は Tailscale 内の経路のみを確認します。IPv6 でのアクセスには IPv6 を有効にし、そのアドレスを VPN に通す必要があります。",
+  "applicationProxyTraffic": "アプリ別プロキシ通信量",
+  "applicationTrafficSession": "コア起動後に VPN でプロキシ経由した通信量",
+  "applicationTrafficEmpty": "プロキシ通信の記録はまだありません",
+  "applicationTrafficUnavailable": "コアを利用できません",
+  "applicationTrafficFailed": "アプリの通信量を読み取れませんでした",
+  "applicationTrafficUnknown": "識別できないアプリ"
 }

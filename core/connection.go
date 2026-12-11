@@ -1,11 +1,13 @@
 package core
 
 import (
+	"cmp"
 	"github.com/metacubex/mihomo/component/resolver"
 	"github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/dns"
 	"github.com/metacubex/mihomo/tunnel"
 	"github.com/metacubex/mihomo/tunnel/statistic"
+	"slices"
 )
 
 func handleGetTraffic(params TrafficParams) Traffic {
@@ -16,6 +18,17 @@ func handleGetTraffic(params TrafficParams) Traffic {
 func handleGetTotalTraffic(params TrafficParams) Traffic {
 	up, down := statistic.DefaultManager.TotalTraffic(params.OnlyProxy)
 	return Traffic{Up: up, Down: down}
+}
+
+func handleApplicationTraffic() []statistic.ApplicationTraffic {
+	rows := statistic.DefaultManager.ApplicationTraffic()
+	slices.SortFunc(rows, func(a, b statistic.ApplicationTraffic) int {
+		if order := cmp.Compare(b.Upload+b.Download, a.Upload+a.Download); order != 0 {
+			return order
+		}
+		return cmp.Compare(a.PackageName, b.PackageName)
+	})
+	return rows
 }
 
 func handleResetTraffic() {
