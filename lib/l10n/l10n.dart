@@ -7821,7 +7821,7 @@ abstract class AppLocalizations {
   /// No description provided for @applicationTrafficSession.
   ///
   /// In en, this message translates to:
-  /// **'VPN proxy traffic since the core started'**
+  /// **'Proxy traffic through AbsClash since the core started'**
   String get applicationTrafficSession;
 
   /// No description provided for @applicationTrafficEmpty.

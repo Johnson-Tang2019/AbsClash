@@ -1284,7 +1284,7 @@
   "tailscaleNetworkScope": "표시된 Tailnet 기기에 IP 또는 DNS 이름으로 연결합니다. 사용자 규칙이 이 경로보다 우선할 수 있습니다. 이 기기의 로컬 서비스는 공개되지 않습니다.",
   "tailscaleConnectivityNote": "온라인이 직접 연결을 뜻하지는 않습니다. 검사는 Tailscale 링크만 확인합니다. IPv6 접근에는 IPv6 활성화와 해당 주소를 VPN으로 라우팅하는 설정도 필요합니다.",
   "applicationProxyTraffic": "앱별 프록시 트래픽",
-  "applicationTrafficSession": "코어 시작 이후 VPN에서 프록시를 거친 트래픽",
+  "applicationTrafficSession": "코어 시작 이후 AbsClash에서 프록시를 거친 트래픽",
   "applicationTrafficEmpty": "아직 기록된 프록시 트래픽이 없습니다",
   "applicationTrafficUnavailable": "코어를 사용할 수 없습니다",
   "applicationTrafficFailed": "앱 트래픽을 읽을 수 없습니다",

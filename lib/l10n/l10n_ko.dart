@@ -4314,7 +4314,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get applicationProxyTraffic => '앱별 프록시 트래픽';
 
   @override
-  String get applicationTrafficSession => '코어 시작 이후 VPN에서 프록시를 거친 트래픽';
+  String get applicationTrafficSession => '코어 시작 이후 AbsClash에서 프록시를 거친 트래픽';
 
   @override
   String get applicationTrafficEmpty => '아직 기록된 프록시 트래픽이 없습니다';

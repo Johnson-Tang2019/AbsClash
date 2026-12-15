@@ -94,7 +94,9 @@ class TailscaleLoginPanel extends StatelessWidget {
                           const RepaintBoundary(
                             child: ActivityIndicator(size: 18),
                           ),
-                        Text(label),
+                        Flexible(
+                          child: Text(label, textAlign: TextAlign.center),
+                        ),
                       ],
                     ),
                   ),

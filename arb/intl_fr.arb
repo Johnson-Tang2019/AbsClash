@@ -1284,7 +1284,7 @@
   "tailscaleNetworkScope": "Accède aux appareils Tailnet visibles par IP ou nom DNS. Vos règles peuvent remplacer ces routes. Les services locaux de cet appareil ne sont pas exposés.",
   "tailscaleConnectivityNote": "En ligne ne signifie pas en direct. Le test vérifie uniquement le lien Tailscale. L’accès IPv6 exige aussi d’activer IPv6 et d’acheminer l’adresse vers le VPN.",
   "applicationProxyTraffic": "Trafic proxy par application",
-  "applicationTrafficSession": "Trafic du VPN via le proxy depuis le démarrage du moteur",
+  "applicationTrafficSession": "Trafic proxy via AbsClash depuis le démarrage du moteur",
   "applicationTrafficEmpty": "Aucun trafic proxy enregistré",
   "applicationTrafficUnavailable": "Moteur indisponible",
   "applicationTrafficFailed": "Impossible de lire le trafic des applications",

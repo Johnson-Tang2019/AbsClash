@@ -1,6 +1,7 @@
 package statistic
 
 import (
+	"runtime"
 	"sync"
 
 	"github.com/metacubex/mihomo/common/atomic"
@@ -9,7 +10,7 @@ import (
 
 const maxTrafficPackages = 4096
 
-// ResolveApplicationTrafficPackage identifies the Android VPN owner without changing routing metadata.
+// ResolveApplicationTrafficPackage identifies the local application without changing routing metadata.
 var ResolveApplicationTrafficPackage func(*C.Metadata) string
 
 type ApplicationTraffic struct {
@@ -63,10 +64,25 @@ func (a *appTrafficCounters) counter(name string) *appTrafficCounter {
 
 func (m *Manager) appTrafficFor(metadata *C.Metadata, counted, direct bool) *appTrafficCounter {
 	resolve := ResolveApplicationTrafficPackage
-	if resolve == nil || metadata.Type != C.TUN || !counted || direct {
+	if resolve == nil || !counted || direct || !applicationTrafficInbound(metadata, runtime.GOOS == "windows") {
 		return nil
 	}
 	return m.appTraffic.counter(resolve(metadata))
+}
+
+func applicationTrafficInbound(metadata *C.Metadata, windows bool) bool {
+	if metadata.Type == C.TUN {
+		return true
+	}
+	if !windows || !metadata.SrcIP.Unmap().IsLoopback() {
+		return false
+	}
+	switch metadata.Type {
+	case C.HTTP, C.HTTPS, C.SOCKS4, C.SOCKS5:
+		return true
+	default:
+		return false
+	}
 }
 
 func (m *Manager) ApplicationTraffic() []ApplicationTraffic {

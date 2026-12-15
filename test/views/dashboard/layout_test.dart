@@ -6,6 +6,7 @@ import 'package:fl_clash/state.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/views/dashboard/dashboard.dart';
 import 'package:fl_clash/views/dashboard/layout.dart';
+import 'package:fl_clash/views/dashboard/widgets/app_traffic.dart';
 import 'package:fl_clash/views/dashboard/widgets/card.dart';
 import 'package:fl_clash/views/dashboard/widgets/widgets.dart';
 import 'package:flutter/rendering.dart';
@@ -94,6 +95,29 @@ void main() {
       .state<ScrollableState>(find.byType(Scrollable).first)
       .position
       .maxScrollExtent;
+
+  testWidgets('Windows places app traffic below the other dashboard cards', (
+    tester,
+  ) async {
+    await pumpDashboard(
+      tester,
+      const Size(1220, 824),
+      platform: SupportPlatform.Windows,
+    );
+    final position = tester
+        .state<ScrollableState>(find.byType(Scrollable).first)
+        .position;
+    position.jumpTo(position.maxScrollExtent);
+    await tester.pump();
+
+    expect(find.byType(ApplicationTrafficCard), findsOneWidget);
+    expect(
+      rectOf(tester, ApplicationTrafficCard).top,
+      greaterThanOrEqualTo(rectOf(tester, ConnectionsTableCard).bottom),
+    );
+
+    await teardown(tester);
+  });
 
   testWidgets('the desktop fills the window with four rows, the controls '
       'under the exit', (tester) async {

@@ -4444,7 +4444,7 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get applicationTrafficSession =>
-      'Трафик через прокси в VPN с момента запуска ядра';
+      'Трафик через прокси AbsClash с момента запуска ядра';
 
   @override
   String get applicationTrafficEmpty => 'Прокси-трафик ещё не зарегистрирован';

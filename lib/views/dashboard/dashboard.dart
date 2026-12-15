@@ -23,6 +23,9 @@ const _servicePairColumnMin = 290.0;
 
 const _maxColumnWidth = 440.0;
 
+bool _showsApplicationTraffic(SupportPlatform platform) =>
+    platform == SupportPlatform.Android || platform == SupportPlatform.Windows;
+
 class DashboardView extends ConsumerStatefulWidget {
   const DashboardView({super.key, this.platform});
 
@@ -221,7 +224,7 @@ class _DesktopDashboard extends StatelessWidget {
                   row(const [(1, ServiceStatusCard()), (1, MemoryInfo())]),
                 ),
                 sized(summaryHeight, summaries),
-                if (platform == SupportPlatform.Android)
+                if (_showsApplicationTraffic(platform))
                   const ApplicationTrafficCard(),
               ],
             ),
@@ -298,7 +301,7 @@ class _DesktopDashboard extends StatelessWidget {
         );
         return SingleChildScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
-          child: platform == SupportPlatform.Android
+          child: _showsApplicationTraffic(platform)
               ? Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -385,7 +388,7 @@ class _MobileDashboard extends ConsumerWidget {
                           child: widget.card,
                         ),
                       ),
-                    if (platform == SupportPlatform.Android)
+                    if (_showsApplicationTraffic(platform))
                       const _OnScreen(child: ApplicationTrafficCard()),
                   ],
                 ),

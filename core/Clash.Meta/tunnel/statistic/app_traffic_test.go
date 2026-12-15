@@ -2,6 +2,7 @@ package statistic
 
 import (
 	"net"
+	"net/netip"
 	"testing"
 
 	C "github.com/metacubex/mihomo/constant"
@@ -71,5 +72,27 @@ func TestApplicationTrafficCountsClosedTunnels(t *testing.T) {
 		rows["example.app"] != (ApplicationTraffic{PackageName: "example.app", Upload: 6, Download: 7}) ||
 		rows[""] != (ApplicationTraffic{Upload: 1, Download: 3}) {
 		t.Fatalf("rows=%+v lookups=%d", rows, lookups)
+	}
+}
+
+func TestWindowsApplicationTrafficInbound(t *testing.T) {
+	loopback := netip.MustParseAddr("::ffff:127.0.0.1")
+	remote := netip.MustParseAddr("192.0.2.10")
+	for _, test := range []struct {
+		kind    C.Type
+		source  netip.Addr
+		windows bool
+		want    bool
+	}{
+		{C.TUN, remote, true, true},
+		{C.HTTP, loopback, true, true},
+		{C.SOCKS5, loopback, true, true},
+		{C.SOCKS5, remote, true, false},
+		{C.INNER, loopback, true, false},
+		{C.HTTP, loopback, false, false},
+	} {
+		if got := applicationTrafficInbound(&C.Metadata{Type: test.kind, SrcIP: test.source}, test.windows); got != test.want {
+			t.Errorf("type=%v source=%v windows=%v: got %v, want %v", test.kind, test.source, test.windows, got, test.want)
+		}
 	}
 }

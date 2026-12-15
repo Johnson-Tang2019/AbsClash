@@ -4496,7 +4496,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get applicationTrafficSession =>
-      'Tráfico de la VPN por proxy desde que se inició el núcleo';
+      'Tráfico por proxy de AbsClash desde que se inició el núcleo';
 
   @override
   String get applicationTrafficEmpty =>

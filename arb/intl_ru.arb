@@ -1284,7 +1284,7 @@
   "tailscaleNetworkScope": "Подключается к видимым устройствам Tailnet по IP или DNS-имени. Свои правила могут переопределять маршруты. Локальные службы этого устройства не открываются.",
   "tailscaleConnectivityNote": "Статус «в сети» не означает прямое соединение. Проверяется только канал Tailscale. Для доступа по IPv6 нужно также включить IPv6 и направить этот адрес через VPN.",
   "applicationProxyTraffic": "Прокси-трафик приложений",
-  "applicationTrafficSession": "Трафик через прокси в VPN с момента запуска ядра",
+  "applicationTrafficSession": "Трафик через прокси AbsClash с момента запуска ядра",
   "applicationTrafficEmpty": "Прокси-трафик ещё не зарегистрирован",
   "applicationTrafficUnavailable": "Ядро недоступно",
   "applicationTrafficFailed": "Не удалось прочитать трафик приложений",

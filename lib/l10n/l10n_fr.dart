@@ -4499,7 +4499,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get applicationTrafficSession =>
-      'Trafic du VPN via le proxy depuis le démarrage du moteur';
+      'Trafic proxy via AbsClash depuis le démarrage du moteur';
 
   @override
   String get applicationTrafficEmpty => 'Aucun trafic proxy enregistré';

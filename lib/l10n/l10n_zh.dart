@@ -4189,7 +4189,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get applicationProxyTraffic => '应用代理流量';
 
   @override
-  String get applicationTrafficSession => '统计本次内核运行期间经 VPN 代理的流量';
+  String get applicationTrafficSession => '统计本次内核运行期间经 AbsClash 转发的代理流量';
 
   @override
   String get applicationTrafficEmpty => '暂未记录到代理流量';

@@ -405,6 +405,7 @@ void main() {
     await pumpTailscalePreview(tester, controller: fake);
     final button = find.byKey(const ValueKey('tailscale-probe-$ipv6'));
     await tester.ensureVisible(button);
+    await tester.pumpAndSettle();
     await tester.tap(button);
     await tester.pumpAndSettle();
     expect(fake.calls, contains('probe:$ipv6'));

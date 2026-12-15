@@ -4236,7 +4236,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get applicationProxyTraffic => 'アプリ別プロキシ通信量';
 
   @override
-  String get applicationTrafficSession => 'コア起動後に VPN でプロキシ経由した通信量';
+  String get applicationTrafficSession => 'コア起動後に AbsClash のプロキシを経由した通信量';
 
   @override
   String get applicationTrafficEmpty => 'プロキシ通信の記録はまだありません';

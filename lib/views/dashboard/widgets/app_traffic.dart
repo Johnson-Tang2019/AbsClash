@@ -9,6 +9,7 @@ import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path/path.dart' as path;
 
 import 'card.dart';
 
@@ -94,7 +95,10 @@ class _ApplicationTrafficCardState extends ConsumerState<ApplicationTrafficCard>
       row: item,
       name: item.packageName.isEmpty
           ? l10n.applicationTrafficUnknown
-          : packages[item.packageName] ?? item.packageName,
+          : packages[item.packageName] ??
+                (system.isWindows
+                    ? path.windows.basename(item.packageName)
+                    : item.packageName),
     );
 
     if (widget._full) {

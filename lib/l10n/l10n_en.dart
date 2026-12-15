@@ -4448,7 +4448,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get applicationTrafficSession =>
-      'VPN proxy traffic since the core started';
+      'Proxy traffic through AbsClash since the core started';
 
   @override
   String get applicationTrafficEmpty => 'No proxy traffic recorded yet';
