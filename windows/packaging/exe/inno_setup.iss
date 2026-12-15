@@ -16,6 +16,7 @@ SetupIconFile={{SETUP_ICON_FILE}}
 WizardStyle=modern
 PrivilegesRequired=admin
 ArchitecturesAllowed={{ARCH}}
+UninstallDisplayIcon={app}\{{EXECUTABLE_NAME}}
 ArchitecturesInstallIn64BitMode={{ARCH}}
 
 [Code]
@@ -39,6 +40,12 @@ end;
 function IsAppUpdate: Boolean;
 begin
   Result := UpdatingAppPid > 0;
+end;
+
+function IsAutomaticUpdate: Boolean;
+begin
+  Result := IsAppUpdate or
+    (WizardSilent and (ExpandConstant('{param:legacyupdate|0}') = '1'));
 end;
 
 procedure WaitForUpdatingApp;
@@ -151,10 +158,10 @@ end;
 // windows/runner/Runner.rc.
 procedure RemoveUserData;
 begin
-  DelTree(ExpandConstant('{userappdata}\com.follow\clash'), True, True, True);
-  DelTree(ExpandConstant('{localappdata}\com.follow\clash'), True, True, True);
-  RemoveDir(ExpandConstant('{userappdata}\com.follow'));
-  RemoveDir(ExpandConstant('{localappdata}\com.follow'));
+  DelTree(ExpandConstant('{userappdata}\AbsClash\AbsClash'), True, True, True);
+  DelTree(ExpandConstant('{localappdata}\AbsClash\AbsClash'), True, True, True);
+  RemoveDir(ExpandConstant('{userappdata}\AbsClash'));
+  RemoveDir(ExpandConstant('{localappdata}\AbsClash'));
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
@@ -186,5 +193,5 @@ Source: "{{SOURCE_DIR}}\\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdi
 Name: "{autoprograms}\\{{DISPLAY_NAME}}"; Filename: "{app}\\{{EXECUTABLE_NAME}}"
 Name: "{autodesktop}\\{{DISPLAY_NAME}}"; Filename: "{app}\\{{EXECUTABLE_NAME}}"; Tasks: desktopicon
 [Run]
-Filename: "{app}\\{{EXECUTABLE_NAME}}"; Description: "{cm:LaunchProgram,{{DISPLAY_NAME}}}"; Flags: runascurrentuser nowait postinstall skipifsilent
-Filename: "{app}\\{{EXECUTABLE_NAME}}"; Flags: runascurrentuser nowait; Check: IsAppUpdate
+Filename: "{app}\\{{EXECUTABLE_NAME}}"; Description: "{cm:LaunchProgram,{{DISPLAY_NAME}}}"; Flags: runasoriginaluser nowait postinstall skipifsilent
+Filename: "{app}\\{{EXECUTABLE_NAME}}"; Flags: runasoriginaluser nowait; Check: IsAutomaticUpdate

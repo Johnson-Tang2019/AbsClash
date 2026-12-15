@@ -4,7 +4,9 @@ AbsClash 是基于 FlClash 的 Windows 桌面客户端。自 2.7.0 起，桌面�
 
 ## 下载与升级
 
-[GitHub Releases](https://github.com/Johnson-Tang2019/AbsClash/releases)提供 Windows x64 便携预览版。解压整个 ZIP 后，从解压目录运行 `AbsClash.exe`。原先使用 v2.6.2 的用户可以在单独目录试用 Flutter 版，并按需导入订阅。v2.6.2 的签名自动更新继续指向原安装渠道。
+[GitHub Releases](https://github.com/Johnson-Tang2019/AbsClash/releases)提供 Windows x64 正式安装包。下载并运行 `AbsClash-2.7.0-windows-amd64-setup.exe`，也可以在已安装的 Flutter 版中检查并安装后续更新。
+
+v2.6.2 可在应用内检查更新，通过签名的迁移程序安装 Flutter 版。两代桌面版使用独立的安装目录和配置，首次迁移需按需导入原有订阅。
 
 ## 应用代理流量
 
