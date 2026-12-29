@@ -139,9 +139,24 @@ begin
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Shell, Shortcut: Variant;
+  OldLink: String;
 begin
   if CurStep = ssPostInstall then
   begin
+    OldLink := ExpandConstant('{autoprograms}\{{DISPLAY_NAME}}.lnk');
+    if FileExists(OldLink) then
+    begin
+      try
+        Shell := CreateOleObject('WScript.Shell');
+        Shortcut := Shell.CreateShortcut(OldLink);
+        if CompareText(Shortcut.TargetPath, ExpandConstant('{app}\{{EXECUTABLE_NAME}}')) = 0 then
+          DeleteFile(OldLink);
+      except
+        Log(GetExceptionMessage);
+      end;
+    end;
     ClearStaleProxy;
   end;
 end;
@@ -190,8 +205,8 @@ Source: "{{SOURCE_DIR}}\\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdi
 ; NOTE: Don't use "Flags: ignoreversion" on any shared system files
 
 [Icons]
-Name: "{autoprograms}\\{{DISPLAY_NAME}}"; Filename: "{app}\\{{EXECUTABLE_NAME}}"
-Name: "{autodesktop}\\{{DISPLAY_NAME}}"; Filename: "{app}\\{{EXECUTABLE_NAME}}"; Tasks: desktopicon
+Name: "{autoprograms}\{{DISPLAY_NAME}} Desktop"; Filename: "{app}\{{EXECUTABLE_NAME}}"; IconFilename: "{app}\data\flutter_assets\assets\images\icon.ico"; AppUserModelID: "AbsClash.Desktop"
+Name: "{autodesktop}\{{DISPLAY_NAME}}"; Filename: "{app}\{{EXECUTABLE_NAME}}"; IconFilename: "{app}\data\flutter_assets\assets\images\icon.ico"; AppUserModelID: "AbsClash.Desktop"; Tasks: desktopicon
 [Run]
 Filename: "{app}\\{{EXECUTABLE_NAME}}"; Description: "{cm:LaunchProgram,{{DISPLAY_NAME}}}"; Flags: runasoriginaluser nowait postinstall skipifsilent
 Filename: "{app}\\{{EXECUTABLE_NAME}}"; Flags: runasoriginaluser nowait; Check: IsAutomaticUpdate

@@ -4,11 +4,13 @@ AbsClash 是基于 FlClash 的 Windows 桌面客户端。自 2.7.0 起，桌面�
 
 ## 下载与升级
 
-[GitHub Releases](https://github.com/Johnson-Tang2019/AbsClash/releases)提供 Windows x64 正式安装包。下载并运行 `AbsClash-2.7.0-windows-amd64-setup.exe`，也可以在已安装的 Flutter 版中检查并安装后续更新。
+在 [GitHub Releases](https://github.com/Johnson-Tang2019/AbsClash/releases/latest) 下载文件名以 `windows-amd64-setup.exe` 结尾的 Windows x64 安装包，双击即可安装或升级。已安装的 Flutter 版也可在应用内检查更新。
 
 v2.6.2 可在应用内检查更新，通过签名的迁移程序安装 Flutter 版。两代桌面版使用独立的安装目录和配置，首次迁移需按需导入原有订阅。
 
 ## 应用代理流量
+
+在侧边栏打开「流量统计」，可查看本次运行的代理总流量、上传量、下载量及各应用占比。
 
 仪表盘下方显示本次内核运行期间各应用经代理转发的上传、下载流量。统计覆盖 TUN 和本机回环地址的 HTTP、SOCKS 入站，包含已关闭连接的字节数。应用排行只统计本机流量中经过代理转发的部分。系统未能识别进程路径时归入「未识别应用」。重启内核会重新计数。
 

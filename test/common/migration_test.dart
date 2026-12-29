@@ -289,6 +289,31 @@ void main() {
         expect((await upgrade(3)).primaryColor, 0xFFFF9500);
       });
 
+      test(
+        'updates the old pink preset and preserves custom accents',
+        () async {
+          const oldPink = 0xFFFF2D55;
+          const custom = 0xFF123456;
+          for (final selected in [oldPink, custom, null]) {
+            final configMap = _createConfigMap();
+            (configMap['themeProps']! as Map<String, Object?>)
+              ..['primaryColor'] = selected
+              ..['primaryColors'] = [oldPink, custom, defaultPrimaryColor];
+            final store = _FakeMigrationStore(
+              configMap: configMap,
+              version: Migration.currentVersion,
+              upgradeVersion: 5,
+            );
+            final theme = (await Migration(store: store).run()).themeProps;
+            expect(theme.primaryColors, [defaultPrimaryColor, custom]);
+            expect(
+              theme.primaryColor,
+              selected == oldPink ? defaultPrimaryColor : selected,
+            );
+          }
+        },
+      );
+
       test('turns off the sidebar blur releases stored unseen, once', () async {
         Future<bool> upgrade(int from) async {
           final configMap = _createConfigMap();

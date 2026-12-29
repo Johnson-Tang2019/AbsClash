@@ -11,11 +11,12 @@ SilentInstall silent
 !endif
 
 Name "AbsClash Windows Migration"
+Icon "..\..\runner\resources\app_icon.ico"
 OutFile "${OUTPUT}"
-VIProductVersion "2.7.0.0"
+VIProductVersion "2.7.3.0"
 VIAddVersionKey "ProductName" "AbsClash"
 VIAddVersionKey "FileDescription" "AbsClash Windows Migration Installer"
-VIAddVersionKey "FileVersion" "2.7.0"
+VIAddVersionKey "FileVersion" "2.7.3"
 
 Section
   InitPluginsDir

@@ -144,6 +144,8 @@ bool Win32Window::Create(const std::wstring& title,
     return false;
   }
 
+  SendMessageW(window, WM_SETICON, ICON_BIG, GetClassLongPtrW(window, GCLP_HICON));
+  SendMessageW(window, WM_SETICON, ICON_SMALL, GetClassLongPtrW(window, GCLP_HICONSM));
   UpdateTheme(window);
 
   return OnCreate();

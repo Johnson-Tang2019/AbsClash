@@ -2,6 +2,7 @@ import 'package:fl_clash/common/app_ports.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/ui/icons/app_glyphs.dart';
+import 'package:fl_clash/views/dashboard/widgets/app_traffic.dart';
 import 'package:fl_clash/views/tailscale/tailscale.dart';
 import 'package:fl_clash/views/views.dart';
 
@@ -35,6 +36,12 @@ class Navigation implements NavigationPort {
         modes: capturing
             ? [NavigationItemMode.desktop, NavigationItemMode.mobile]
             : [NavigationItemMode.desktop, NavigationItemMode.moreFull],
+      ),
+      NavigationItem(
+        glyph: AppGlyphs.dataUsage,
+        label: PageLabel.traffic,
+        builder: (_) => const ApplicationTrafficCard.full(),
+        modes: [NavigationItemMode.desktop],
       ),
       NavigationItem(
         glyph: AppGlyphs.profiles,
